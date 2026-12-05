@@ -1,0 +1,15 @@
+{$PAL_HOST} {
+    basic_auth {
+        owner {$PAL_PASSWORD_HASH}
+    }
+    @assets path /sw.js /manifest.webmanifest /icon.png
+    handle @assets {
+        root * {$PAL_ASSET_DIR}
+        file_server
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8765 {
+            header_up Host localhost
+        }
+    }
+}

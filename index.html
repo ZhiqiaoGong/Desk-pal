@@ -46,6 +46,10 @@ body.desktop-chat .note,body.desktop-chat .avatar,body.desktop-chat .bubble,body
 body.desktop-chat .chat,body.desktop-chat .chat.expanded{position:fixed;inset:10px;width:auto;height:auto;display:flex;flex-direction:column;padding:12px;animation:none;box-shadow:0 3px 8px #5b48631c}
 body.desktop-chat .history{flex:1;min-height:0;height:auto}
 body.desktop-chat .line{font-size:14px}
+body.mobile .corner{inset:0;width:100%;height:100dvh}
+body.mobile .chat{position:absolute;inset:0;width:100%;height:100%;max-height:none;display:flex;flex-direction:column;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+body.mobile .history{flex:1;min-height:0}
+body.mobile .note,body.mobile #close,body.mobile #chat-size{display:none}
 </style>
 </head>
 <body>
@@ -81,6 +85,9 @@ const desktopMode=typeof window!=='undefined'&&window.webkit?.messageHandlers?.d
 const desktopPet=desktopMode==='#desktop-pet',desktopChat=desktopMode==='#desktop-chat';
 function nativeMessage(body){if(desktopMode)window.webkit.messageHandlers.desktop.postMessage(body);}
 if(desktopMode)document.body.classList.add(desktopPet?'desktop-pet':'desktop-chat');
+const mobile=location.pathname==='/mobile';
+if(mobile)document.body.classList.add('mobile');
+let backgroundLife=false,lastSyncId=0;
 const isFile=location.protocol==='file:';const isLocalServer=location.hostname==='127.0.0.1'||location.hostname==='localhost';
 function save(){try{localStorage.setItem(STORE,JSON.stringify(demo))}catch{}}
 function offlineTick(){let d=NOW().toLocaleDateString('en-CA');if(demo.date!==d){demo.date=d;}
@@ -216,7 +223,7 @@ function connectionStatus(){
  return '真实 AI 已配置 · 可以聊天';
 }
 async function pullState(){
- if(isFile||!isLocalServer){serverConnected=false;chatReady=false;thoughtReady=false;simulated=false;
+ if(isFile||(!isLocalServer&&!(mobile&&location.protocol==='https:'))){serverConnected=false;chatReady=false;thoughtReady=false;simulated=false;
    offlineTick();if(!sending)setStatus(connectionStatus());showTime();return;}
  try{
    const res=await fetch('/api/state',{signal:AbortSignal.timeout(5000),cache:'no-store'});
@@ -230,8 +237,11 @@ async function pullState(){
    }
    chatReady=!!caps.chat?.configured;
    thoughtReady=!!caps.thought?.configured;simulated=!!caps.mock;
-   if(!sending)setStatus(caps.chat?.error || connectionStatus());
-   if(!loadedHistory&&!sending){
+   if(!sending)setStatus(caps.chat?.error || (state.thought_error?'生活分享暂不可用：'+state.thought_error:connectionStatus()));
+   backgroundLife=!!caps.background_life;
+   const newest=data.history?.at(-1)?.id||0;
+   if((!loadedHistory || (backgroundLife && newest>lastSyncId))&&!sending){
+     lastSyncId=newest;
      history=(data.history||[]).map(x=>({id:x.id,at:x.at,role:x.role,content:x.text}));loadedHistory=true;
      oldestId=history[0]?.id;hasOlder=!!data.has_more;
      $('older').classList.add('hidden');
@@ -297,7 +307,7 @@ async function submit(ev){
  }finally{sending=false;$('send').disabled=false;if(chatOpen)$('message').focus();}
 }
 $('form').addEventListener('submit',submit);$('avatar').addEventListener('click',()=>chatOpen?hideChat():showChat());$('avatar').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();chatOpen?hideChat():showChat();}});$('close').addEventListener('click',hideChat);document.addEventListener('keydown',e=>{if(e.key==='Escape')hideChat()});
-async function think(){if(desktopChat||!serverConnected||!thoughtReady||thinkBusy||NOW().getHours()<8||NOW().getHours()>=23||Date.now()<Number(state.next_thought||0)*1000)return;thinkBusy=true;try{const res=await fetch('/api/think',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(32000)});const data=await res.json();if(res.ok&&data.state)state=data.state;if(res.ok&&data.reply){if(!chatOpen&&Date.now()>=demo.next_speak){speak(data.reply,data.source==='mock'?'模拟念头 · 非真实AI':'小栗突然想到');demo.next_speak=Date.now()+3600000+Math.random()*7200000;save();}}}catch{}finally{thinkBusy=false;}}
+async function think(){if(backgroundLife||desktopChat||!serverConnected||!thoughtReady||thinkBusy||NOW().getHours()<8||NOW().getHours()>=23||Date.now()<Number(state.next_thought||0)*1000)return;thinkBusy=true;try{const res=await fetch('/api/think',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(32000)});const data=await res.json();if(res.ok&&data.state)state=data.state;if(res.ok&&data.reply){loadedHistory=false;await pullState();if(!chatOpen)speak(data.reply,data.source==='mock'?'模拟分享 · 非真实AI':'小栗想和你说');}}catch{}finally{thinkBusy=false;}}
 function tick(){pullState().then(()=>{if(serverConnected)think();else if(Date.now()>=demo.next_speak){speak(rand(['刚刚发现一家店的招牌设计得挺有意思。','今天有点想学一道新菜。','本来打算读书，结果看了半天窗外。']));demo.next_speak=Date.now()+3600000+Math.random()*7200000;save();}});}
 // 128×128 native grid. Sleep renders the SAME standing girl sprite rotated a true 90°; no rescaling.
 // v5.2 preserves the approved rotated sleep and the existing activity animations.
@@ -491,6 +501,10 @@ if(desktopMode){
       if(right<left)return;
       const rect=canvas.getBoundingClientRect();
       const scale=rect.width/128;
+      // The tail extends about 10px below the card; leave 16px to the sprite.
+      const spriteTop=rect.top+top*scale;
+      const corner=$('bubble').parentElement.getBoundingClientRect();
+      $('bubble').style.bottom=(corner.bottom-spriteTop+26)+'px';
       const bubble=$('bubble').getBoundingClientRect();
       const geometry={action:'petGeometry',
         sprite:{x:rect.left+left*scale,y:rect.top+top*scale,width:(right-left+1)*scale,height:(bottom-top+1)*scale},
@@ -506,7 +520,7 @@ if(desktopMode){
     window.desktopSetSize(window.petPreferences?.size||200);
     setInterval(reportGeometry,250);
   }
-  window.desktopActivate=()=>{showChat();pullState();$('message').focus();};
+  window.desktopActivate=()=>{showChat();if(!sending)loadedHistory=false;pullState();$('message').focus();};
   window.desktopDemo=data=>{
     if(Object.hasOwn(ACT,data.activity)){demoAction=data.activity;demoUntil=Date.now()+30000;}
     if(data.emotion){demoEmotion=data.emotion;demoEmotionUntil=Date.now()+30000;}
@@ -515,7 +529,29 @@ if(desktopMode){
   };
 }
 start();
-if(desktopChat)showChat();
+if(desktopChat||mobile)showChat();
+if(mobile && location.protocol==='https:' && 'serviceWorker' in navigator){
+  const link=document.createElement('link');link.rel='manifest';link.href='/manifest.webmanifest';document.head.appendChild(link);
+  (async()=>{
+    await navigator.serviceWorker.register('/sw.js');
+    const reg=await navigator.serviceWorker.ready;
+    if(!reg.pushManager)return;
+    const {key}=await (await fetch('/api/push-key')).json();
+    if(!key)return;
+    const button=document.createElement('button');button.textContent='开启通知';
+    $('chat-size').parentElement.appendChild(button);
+    button.onclick=async()=>{
+      try{
+        const bytes=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+        const sub=await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+        const res=await fetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)});
+        if(!res.ok)throw Error();
+        button.textContent='通知已开启';button.disabled=true;
+      }catch{setStatus('请从主屏幕打开小栗，并允许通知后重试');}
+    };
+  })().catch(()=>setStatus('通知服务暂不可用'));
+}
+if(mobile)setInterval(()=>{if(!document.hidden&&!sending)pullState()},10000);
 })();
 </script>
 </body>

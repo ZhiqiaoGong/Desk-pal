@@ -54,6 +54,10 @@ export GEMINI_API_KEY
 
 直接打开 `index.html` 可以离线试玩动作和预设回复。真实聊天使用本地 Python 服务。
 
+## 主动分享
+
+主动消息与生活进展分别决定：可以分享已执行的新经历，也可以随口闲聊、表达观点或好奇；没有想说的话就不发。模型会参考最近六条主动消息，减少反复讲同一主题，发送后保存到聊天记录。问候、闲聊和分享在同一次机会中自然选择，没有固定轮换。主动问过但用户尚未再说话时，暂停主动提问，仍可分享自己的事；用户重新说话后解除，无需回答原问题。每天最多两次，至少间隔三小时；最近二十分钟有用户消息、夜间或安静模式时不分享。分享使用已有生活调用，不额外请求模型；没有合适内容时保持安静。角色气泡不会打开窗口或抢焦点，稍后打开聊天也能查看。应用需要保持运行，次数上限不是每天保证出现的次数。
+
 ## 聊天窗口与历史
 
 - 点击小栗展开聊天，右上角的放大按钮可切换到约 640 × 720 的大窗，尺寸随屏幕调整。切换保留输入草稿和阅读位置。
@@ -76,7 +80,7 @@ export GEMINI_API_KEY
 | --- | --- | --- | --- |
 | 默认聊天 | `gemini-3.1-pro-preview` | `GEMINI_CHAT_MODEL` | `GEMINI_CHAT_THINKING_LEVEL` |
 | 备用聊天 | `gemini-3.8-flash` | `GEMINI_CHAT_BACKUP_MODEL` | `GEMINI_CHAT_BACKUP_THINKING_LEVEL` |
-| 自主生活 | `gemini-2.5-flash-lite` | `GEMINI_THOUGHT_MODEL` | `GEMINI_THOUGHT_THINKING_LEVEL` |
+| 自主生活 | `gemini-3.1-flash-lite` | `GEMINI_THOUGHT_MODEL` | `GEMINI_THOUGHT_THINKING_LEVEL` |
 
 备用模型可在重启服务时手动切换，保留同一份聊天记录：
 
@@ -84,7 +88,7 @@ export GEMINI_API_KEY
 GEMINI_CHAT_PROFILE=backup python3 server.py
 ```
 
-3.1 Pro 和 3.8 Flash 默认使用最低的 `low`，也可设为 `medium` 或 `high`。2.5 Flash-Lite 保持默认设置（思考关闭）。若要给生活模型设置 Thinking Level，可以将生活模型切换到支持该参数的 Gemini 3 型号。旧的 `GEMINI_MODEL` 仍可作为生活模型的兼容配置。模型和 Thinking Level 以 [Google 官方文档](https://ai.google.dev/gemini-api/docs/generate-content/thinking) 为准。
+3.1 Pro 和 3.8 Flash 默认使用最低的 `low`，也可设为 `medium` 或 `high`。生活模型保持服务端默认思考设置。若要给生活模型设置 Thinking Level，可以将生活模型切换到支持该参数的 Gemini 3 型号。旧的 `GEMINI_MODEL` 仍可作为生活模型的兼容配置。模型和 Thinking Level 以 [Google 官方文档](https://ai.google.dev/gemini-api/docs/generate-content/thinking) 为准。
 
 ## 记忆和费用
 

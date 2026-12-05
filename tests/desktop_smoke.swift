@@ -21,6 +21,10 @@ Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
         check(delegate.chat.canBecomeKey, "borderless chat accepts keyboard focus")
         check(!delegate.petAcceptsMouse(at: NSPoint(x: 0,y: 0)), "empty space passes clicks")
         check(delegate.petAcceptsMouse(at: NSPoint(x: delegate.petBounds.midX,y: delegate.petBounds.midY)), "character accepts clicks")
+        delegate.petView.evaluateJavaScript("(()=>{const b=document.getElementById('bubble');const a=b.style.animation;b.style.animation='none';b.classList.remove('hidden');const r=b.getBoundingClientRect();b.classList.add('hidden');b.style.animation=a;return r.bottom;})()") { value, _ in
+            let spriteTop = delegate.petView.bounds.height - delegate.petBounds.maxY
+            check(abs(spriteTop - ((value as? Double) ?? 0) - 26) < 3, "bubble follows visible sprite height")
+        }
         let savedOrigin = delegate.pet.frame.origin
         if let screen = delegate.pet.screen {
             delegate.pet.setFrameOrigin(NSPoint(x: screen.frame.maxX-delegate.petBounds.maxX, y: savedOrigin.y))

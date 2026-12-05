@@ -56,6 +56,45 @@ with tempfile.TemporaryDirectory() as td:
                     s=pal.get_state(c);s['date']='2026-10-21';pal.put_state(c,s)
                     assert pal.refresh(c)['activity']=='work'
             print('PASS work skeleton remains in place')
+            # Casual sharing is allowed without a life event, even during work.
+            with patch.object(pal,'datetime',Weekday):
+                def prepare():
+                    with pal.connect() as c:
+                        s=pal.get_state(c);s.update(next_thought=0,last_share_at=0,share_count=0,quiet_until=0)
+                        pal.put_state(c,s)
+                prepare()
+                payload={'reply':'如果书签也能记住读到哪就好了。','reply_kind':'casual','event':'','activity':'rest'}
+                with patch.object(pal,'request_ai',return_value=(json.dumps(payload),{},'MOCK')):
+                    shared=req(base,'/api/think',{})
+                    assert shared['reply']==payload['reply'],shared
+                    with pal.connect() as c:
+                        assert pal.get_state(c)['recent_shares'][-1]['text']==payload['reply']
+                        assert c.execute('SELECT text FROM messages ORDER BY id DESC LIMIT 1').fetchone()[0]==payload['reply']
+                    prepare()
+                    payload['reply']='';
+                with patch.object(pal,'request_ai',return_value=(json.dumps(payload),{},'MOCK')):
+                    assert req(base,'/api/think',{})['reply']==''
+                prepare()
+                payload.update(reply='我刚去散步了',reply_kind='event',event='散步')
+                with patch.object(pal,'request_ai',return_value=(json.dumps(payload),{},'MOCK')):
+                    assert req(base,'/api/think',{})['reply']==''
+            print('PASS casual sharing without progress, silence, and unexecuted event blocked')
+            with patch.object(pal,'datetime',Weekday):
+                def generate(text,expects):
+                    prepare()
+                    data={'reply':text,'reply_kind':'casual','expects_response':expects,'event':''}
+                    with patch.object(pal,'request_ai',return_value=(json.dumps(data),{},'MOCK')) as call:
+                        result=req(base,'/api/think',{})
+                        assert 'unanswered_proactive_question' in call.call_args.args[2]
+                        return result
+                assert generate('最近在忙什么',True)['reply']
+                assert generate('搬家怎么样了？',False)['reply']==''
+                assert generate('我现在想发会儿呆。',False)['reply']
+                with pal.connect() as c:
+                    c.execute('INSERT INTO messages(at,role,text) VALUES(?,?,?)',
+                              (int(pal.time.time())-1300,'user','换个话题吧'))
+                assert generate('今天在做什么',True)['reply']
+            print('PASS unanswered question blocks followups, allows sharing, resets on any user message')
         finally:
             server.shutdown();server.server_close()
     os.environ.pop('PAL_MOCK_AI',None)

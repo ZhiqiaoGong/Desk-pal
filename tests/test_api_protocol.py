@@ -40,6 +40,6 @@ with patch.dict(os.environ,{'OPENAI_API_KEY':'FAKE_FOR_TEST','GEMINI_API_KEY':'F
    assert text=='你好' and usage=={'input_tokens':2000,'output_tokens':400}
    _,_,thought_model=pal.request_ai('gemini','life','你好',550,'thought')
    req=http.call_args[0][0]
-   assert thought_model=='gemini-2.5-flash-lite'
+   assert thought_model=='gemini-3.1-flash-lite'
    assert 'thinkingConfig' not in json.loads(req.data)['generationConfig']
 print('PASS OpenAI + Gemini request schemas & mocked response parsing')

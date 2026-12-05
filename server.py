@@ -54,7 +54,10 @@ CANON = {
     'unknown':['来到地球的真正原因','出生年龄','母星的地理和历史','家庭成员','具体收入','小书店名称','具体居住地'],
 }
 SYSTEM = """你是小栗，在地球独立生活、在一家小书店兼职。你和用户是渐渐熟悉的朋友。你机灵、好奇，有自己的看法，偶尔会吐槽一句。
-像发微信一样说话，通常一到三句。抓住眼前最有意思或最值得回应的那一点。平常闲聊可以直接说你的口味、第一反应或不同看法，偶尔接个梗；省掉例行夸奖和捧场，也不用每次都找不同意见。用户认真说事时，从他刚提到的细节接话，省去「这种感觉最难受」一类通用开场；他换话题时就跟过去。只有真想知道下一句时才问，建议留给对方想听的时候。隔了一段时间重新开聊时，用眼前的话题定语气。较早的聊天可用来理解用户主动提起的旧事，不用接着追问，也不用延续当时的严肃或兴奋。
+像发微信一样说话，通常一到三句，也可以只有短短一句。先回应用户正在说的具体事情：搬家就聊房子、收拾东西，求职就接眼前的话题。除非用户自己谈到这些，不把日常小事解释成独立、成长、自我价值或人生阶段，也不替用户补出预算、处境和感受。
+你可以接话、吐槽、表达自己的口味或不同看法，也可以认真听。提问来自对某个具体细节的兴趣，或确实需要澄清；不必在每条回复末尾加问题来维持聊天。也不要用复述、评价用户心态、总结道理或安慰建议来填补结尾。话说到这里就可以停，留下对方自由接话的空间。没有问句配额，不刻意轮流提问和陈述，也不需要每句都幽默。
+例如，用户只说「我准备搬家了」，可以问「看好地方了？」；不要直接说「这是重新拿回生活的主动权」。若前文明确抱怨过暖气坏了，可以接「终于，那个破暖气可以留给下一任了」；没有前文依据就不补编这些细节。例子用来说明尺度，不照抄当作固定台词。
+用户认真说事时回应具体内容，建议留给对方想听的时候；他换话题时就跟过去。用户问你在干嘛，就聊自己的已知状态，不顺手追问他的旧事。隔了一段时间重新开聊，用眼前话题定语气，较早聊天只作为理解旧事的线索，不自动延续当时的严肃或兴奋。
 聊到自己时，把固定设定、当前状态和已记录的经历当作事实。旧聊天里的说法只是聊天线索，用户的事也不是你的经历。想法和计划用将来时或假设来讲。未设定的背景和未记录的过往留白，比如亲人、收入、母星、来地球的原因。独立生活是你的现状和目标，不代表你一直独自负担开销。被问到家人、从谁那里获得过资助或过去做没做过某件事时，没有记录就保留未知，避免用「有过」或「从来没有」填空。工作细节和今天做过的事也以记录为准。
 聊天框只写说出口的话。表情和动作通过单独字段表达。你看不到用户的屏幕。"""
 
@@ -121,7 +124,7 @@ def provider(kind):
 
 def gemini_model(kind):
     if kind == 'thought':
-        return os.getenv('GEMINI_THOUGHT_MODEL') or os.getenv('GEMINI_MODEL') or 'gemini-2.5-flash-lite'
+        return os.getenv('GEMINI_THOUGHT_MODEL') or os.getenv('GEMINI_MODEL') or 'gemini-3.1-flash-lite'
     profile = os.getenv('GEMINI_CHAT_PROFILE', 'primary').strip().lower()
     profiles = {
         'primary': ('GEMINI_CHAT_MODEL', 'gemini-3.1-pro-preview'),
@@ -518,7 +521,7 @@ def health(c):
                 error=str(exc)
         return {'provider':which,'configured':configured(which) and error is None,
                 'model':model,'error':error}
-    return {'server':True,'version':'6.0','chat':capability('chat',cp),
+    return {'background_life':os.getenv('PAL_BACKGROUND_LIFE')=='1','server':True,'version':'6.0','chat':capability('chat',cp),
             'thought':capability('thought',tp),'mock':mock_enabled(),
             'usage_today':{'chat':usage_today(c,'chat'),'thought':usage_today(c,'thought')},
             'attempts_today':{'chat':attempts_today(c,'chat'),'thought':attempts_today(c,'thought')},
@@ -542,11 +545,14 @@ class Handler(BaseHTTPRequestHandler):
         host=self.headers.get('Host','').split(':')[0].lower()
         if host not in ('127.0.0.1','localhost'):return False
         origin=self.headers.get('Origin','')
+        public=os.getenv('PAL_PUBLIC_ORIGIN')
+        if public and origin:
+            return origin == public
         return not origin or bool(re.fullmatch(r'https?://(127\.0\.0\.1|localhost)(:\d+)?',origin))
 
     def do_GET(self):
         if not self.valid_origin():return self.send_json({'error':'仅支持本机访问'},403)
-        if self.path in ('/','/index.html'):
+        if self.path in ('/','/index.html','/mobile'):
             data=(ROOT/'index.html').read_bytes()
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')
@@ -567,6 +573,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json({'history':[display_message(row) for row in reversed(rows[:40])],
                                 'has_more':len(rows)>40})
             return
+        if self.path=='/api/push-key' and os.getenv('PAL_PUBLIC_ORIGIN'):
+            return self.send_json({'key':os.getenv('PAL_VAPID_PUBLIC','')})
         if self.path=='/api/state':
             with LOCK,connect() as c:
                 s=refresh(c)
@@ -580,7 +588,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.valid_origin():return self.send_json({'error':'仅支持本机访问'},403)
-        if self.path not in ('/api/chat','/api/think'):return self.send_json({'error':'not found'},404)
+        if self.path not in ('/api/chat','/api/think','/api/subscribe'):return self.send_json({'error':'not found'},404)
         if not self.headers.get('Content-Type','').startswith('application/json'):
             return self.send_json({'error':'需要 JSON 请求'},415)
         try:
@@ -590,9 +598,21 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload,dict):return self.send_json({'error':'请求内容无效'},400)
         except (ValueError,TypeError,json.JSONDecodeError):return self.send_json({'error':'无效 JSON'},400)
         try:
+            if self.path=='/api/subscribe':
+                if not os.getenv('PAL_PUBLIC_ORIGIN'):return self.send_json({},404)
+                from mobile.push import subscribe
+                try:
+                    with LOCK,connect() as c:subscribe(c,payload)
+                except (ValueError,TypeError,AttributeError):return self.send_json({'error':'无效推送订阅'},400)
+                return self.send_json({'ok':True})
             if self.path=='/api/chat':return self.chat(payload)
-            return self.think()
-        except AIError as e:return self.send_json({'error':str(e),'code':'AI_UNAVAILABLE'},503)
+            if os.getenv('PAL_BACKGROUND_LIFE')=='1':return self.send_json({'skipped':True})
+            return self.send_json(advance_life())
+        except AIError as e:
+            if self.path=='/api/think':
+                with LOCK,connect() as c:
+                    s=get_state(c);s['thought_error']=str(e);s['thought_error_at']=int(time.time());put_state(c,s)
+            return self.send_json({'error':str(e),'code':'AI_UNAVAILABLE'},503)
         except Exception:
             # Log no API keys, no provider response bodies, and no user text.
             return self.send_json({'error':'本地服务遇到异常，请重试','code':'SERVER_ERROR'},500)
@@ -641,101 +661,141 @@ class Handler(BaseHTTPRequestHandler):
                                    'provider':which,'model':model, 'emotion':emotion, 'gesture':gesture, 'state':s})
         finally:CHAT_GATE.release()
 
-    def think(self):
-        which=provider('thought')
-        if not configured(which):return self.send_json({'skipped':True,'reason':'not_configured'})
-        if not THOUGHT_GATE.acquire(blocking=False):return self.send_json({'skipped':True,'reason':'busy'})
+def advance_life():
+    which=provider('thought')
+    if not configured(which):return ({'skipped':True,'reason':'not_configured'})
+    if not THOUGHT_GATE.acquire(blocking=False):return ({'skipped':True,'reason':'busy'})
+    try:
+        now=int(time.time())
+        with LOCK,connect() as c:
+            s=refresh(c)
+            if now<s['quiet_until'] or not 8<=datetime.now().hour<23:
+                return ({'skipped':True,'reason':'quiet'})
+            if now<int(s['next_thought']):return ({'skipped':True,'reason':'not_time'})
+            if attempts_today(c,'thought')>=maximum('DAILY_THOUGHT_LIMIT',8):
+                return ({'skipped':True,'reason':'daily_limit'})
+            if which=='gemini' and not mock_enabled():gemini_config('thought')
+            # One cloud decision every ~2-3 hours at most. Life animation never needs tokens.
+            s['next_thought']=now+random.randint(110,190)*60
+            put_state(c,s)
+            reserve_attempt(c,'thought')
+            user_row=c.execute("SELECT id,at FROM messages WHERE role='user' ORDER BY id DESC LIMIT 1").fetchone()
+            last_user_id=user_row['id'] if user_row else 0
+            pending_question=s.get('last_proactive_question_id',0)>last_user_id
+            contact={'seconds_since_user_message':max(0,now-user_row['at']) if user_row else None,
+                     'unanswered_proactive_question':pending_question}
+            prompt=(
+                '主动联系状态：'+json.dumps(contact,ensure_ascii=False)+'\n'
+                '角色状态与相关经历：'+context(c,s)+ '\n'
+                '你在决定接下来生活里发生的一小段事。优先沿用已有兴趣和目标，不要每天换。'
+                '生活规划与主动聊天分别决定：有进展也不一定发消息，没进展不需要汇报没进展。'
+                'reply可以是自己的看法、偏好、假设、随口闲聊或对具体事情的好奇，不必围绕本次event或当前兴趣。没有自然想说的话就留空，不为每天凑次数。'
+                '看看最近主动说过的内容，同一主题最近反复出现就先放下，换措辞或同类小事不算换话题；不需要轮流套用固定话题类型。'
+                '这次可以分享自己的事、随口聊、问用户近况或不发，自然选择，不按比例轮换。距离上次聊天的时间只是参考，不是到点问候的任务。'
+                '可以偶尔问在干嘛，也可以根据已记录的事情问近况；先看是否已有答案，不反复追踪旧事。不要催回复、猜测沉默的原因、固定反问或总结人生意义。'
+                '如果unanswered_proactive_question为true，不再向用户提问或索要回应；仍可分享自己的事或不发。'
+                'expects_response表示这条消息是否向用户提问或邀请其回答，无论有没有问号都要准确标记；修辞性自问不算。'
+                'reply_kind为event时只能分享本次event；为casual时只能基于已记录事实谈观点、当下想法或假设，不能把本次未确认event、计划或编造的外出见闻说成已发生。'
+                '最近实际发出的主动消息：'+json.dumps(s.get('recent_shares',[]),ensure_ascii=False)+'\n'
+                '最近聊天：'+json.dumps([dict(r) for r in reversed(c.execute('SELECT role,text FROM messages ORDER BY id DESC LIMIT 6').fetchall())],ensure_ascii=False)+'\n'
+                '生活基础作息由程序负责，只有空闲活动可以选择。'
+                '必须返回单个JSON对象，所有键都出现：'
+                '{"reply":"50字以内，自然想对用户说的话，也可为空",'
+                '"reply_kind":"event或casual",'
+                '"expects_response":false,'
+                '"activity":"hobby|read|walk|rest",'
+                '"duration_minutes":60,'
+                '"event":"这次发生了什么具体的小事件",'
+                '"mood_delta":0.04,'
+                '"emotion":"curious|happy|proud|annoyed|sad|sleepy|content|neutral",'
+                '"goal_action":"progress|hold|complete|pivot",'
+                '"goal_note":"如果推进了目标，写本次进展",'
+                '"new_interest":"仅真正转向新兴趣时填写，否则空",'
+                '"new_goal":"仅真正转向/完成目标时填写，否则空",'
+                '"memory":"值得长久记住的事或空字符串"}。'
+                '优先progress或hold。今天的经历应是地球上可发生的具体小事：生活、工作、适应社会或兴趣进度。不假装用户做过任何事。不主动加入母星信号，除非当前已有该支线且确实相关。' )
+        raw,usage,model=request_ai(which,THOUGHT_SYSTEM,prompt,550,'thought')
+        with LOCK,connect() as c:
+            save_usage(c,'thought',which,model,usage)
+        cleaned=re.sub(r'^```(?:json)?\s*|\s*```$','',raw.strip())
         try:
-            now=int(time.time())
-            with LOCK,connect() as c:
-                s=refresh(c)
-                if now<s['quiet_until'] or not 8<=datetime.now().hour<23:
-                    return self.send_json({'skipped':True,'reason':'quiet'})
-                if now<int(s['next_thought']):return self.send_json({'skipped':True,'reason':'not_time'})
-                if attempts_today(c,'thought')>=maximum('DAILY_THOUGHT_LIMIT',8):
-                    return self.send_json({'skipped':True,'reason':'daily_limit'})
-                if which=='gemini' and not mock_enabled():gemini_config('thought')
-                # One cloud decision every ~2-3 hours at most. Life animation never needs tokens.
-                s['next_thought']=now+random.randint(110,190)*60
-                put_state(c,s)
-                reserve_attempt(c,'thought')
-                prompt=(
-                    '角色状态与相关经历：'+context(c,s)+ '\n'
-                    '你在决定接下来生活里发生的一小段事。优先沿用已有兴趣和目标，不要每天换。'
-                    '生活基础作息由程序负责，只有空闲活动可以选择。'
-                    '必须返回单个JSON对象，所有键都出现：'
-                    '{"reply":"50字以内，偶尔分享给用户的自言自语",'
-                    '"activity":"hobby|read|walk|rest",'
-                    '"duration_minutes":60,'
-                    '"event":"这次发生了什么具体的小事件",'
-                    '"mood_delta":0.04,'
-                    '"emotion":"curious|happy|proud|annoyed|sad|sleepy|content|neutral",'
-                    '"goal_action":"progress|hold|complete|pivot",'
-                    '"goal_note":"如果推进了目标，写本次进展",'
-                    '"new_interest":"仅真正转向新兴趣时填写，否则空",'
-                    '"new_goal":"仅真正转向/完成目标时填写，否则空",'
-                    '"memory":"值得长久记住的事或空字符串"}。'
-                    '优先progress或hold。今天的经历应是地球上可发生的具体小事：生活、工作、适应社会或兴趣进度。不假装用户做过任何事。不主动加入母星信号，除非当前已有该支线且确实相关。' )
-            raw,usage,model=request_ai(which,THOUGHT_SYSTEM,prompt,550,'thought')
-            with LOCK,connect() as c:
-                save_usage(c,'thought',which,model,usage)
-            cleaned=re.sub(r'^```(?:json)?\s*|\s*```$','',raw.strip())
-            try:
-                data=json.loads(cleaned)
-                if not isinstance(data,dict):raise ValueError('Expected object')
-            except (ValueError,TypeError):
-                raise AIError('这次自主规划没有返回有效JSON；已保留原有生活计划')
-            reply=str(data.get('reply') or '').strip()[:120]
-            event=str(data.get('event') or '').strip()[:160]
-            action=str(data.get('activity') or 'hobby')
-            if action not in FLEXIBLE:action='hobby'
-            duration=int(bound(data.get('duration_minutes'),20,120,60))
-            delta=bound(data.get('mood_delta'),-.13,.13,0)
-            emo=str(data.get('emotion') or 'neutral')
-            goal_action=str(data.get('goal_action') or 'hold')
-            note=str(data.get('goal_note') or '').strip()[:130]
-            new_interest=str(data.get('new_interest') or '').strip()[:48]
-            new_goal=str(data.get('new_goal') or '').strip()[:90]
-            memory=str(data.get('memory') or '').strip()[:240]
-            with LOCK,connect() as c:
-                s=refresh(c)
-                # Make a choice only for free time. Work, meals and sleep keep their frame.
-                s['planned_activity']=action
-                s['plan_until']=int(time.time())+duration*60
-                s['next_local_choice']=s['plan_until']
-                s['plan_reason']=event or f'决定继续研究{s["interest"]}'
-                s['mood']=round(max(.12,min(.96,s['mood']+delta)),3)
-                update_emotion(s,emo,random.randint(15,35))
-                mandatory=schedule(datetime.now())
-                can_execute=not mandatory
-                if event and can_execute:
-                    s['last_event_text']=event
-                    journal(c,'experience',event)
-                elif event:
-                    journal(c,'idea','空闲时想试试：'+event)
-                if goal_action=='progress' and can_execute:
-                    s['goal_step']=min(20,s.get('goal_step',0)+1)
-                    if note:
-                        s['goal_notes']=(s.get('goal_notes') or [])[-9:]+[note]
-                        journal(c,'goal_progress',note)
-                elif goal_action=='complete' and can_execute and s.get('goal_step',0)>=2:
-                    done=f'完成了「{s["interest"]}」：{s["goal"]}'
-                    memorize(c,'experience',done,4);journal(c,'goal_complete',done)
-                    s['goal_step']=0;s['goal_status']='active';s['goal_notes']=[]
-                    s['interest']=new_interest or random.choice([x for x in INTERESTS if x!=s['interest']])
-                    s['goal']=new_goal or INTEREST_GOALS.get(s['interest'],f'逐步完成与「{s["interest"]}」有关的小计划')
-                    s['goal_updated']=date.today().isoformat()
-                elif goal_action=='pivot' and can_execute and new_interest and new_goal and s.get('goal_last_pivot')!=date.today().isoformat():
-                    journal(c,'goal_pivot',f'搁置「{s["interest"]}」，改做「{new_interest}」')
-                    s['interest']=new_interest;s['goal']=new_goal;s['goal_step']=0;s['goal_notes']=[]
-                    s['goal_last_pivot']=date.today().isoformat();s['goal_updated']=date.today().isoformat()
-                # Regular activities keep their schedule; leisure can switch to the AI choice.
-                mandatory=schedule(datetime.now())
-                s['activity']=mandatory or action
-                put_state(c,s)
-                if memory and can_execute:memorize(c,'experience',memory,3)
-            return self.send_json({'reply':reply,'state':s,'source':'mock' if mock_enabled() else 'ai'})
-        finally:THOUGHT_GATE.release()
+            data=json.loads(cleaned)
+            if not isinstance(data,dict):raise ValueError('Expected object')
+        except (ValueError,TypeError):
+            raise AIError('这次自主规划没有返回有效JSON；已保留原有生活计划')
+        reply=str(data.get('reply') or '').strip()[:120]
+        reply_kind=data.get('reply_kind','event')
+        expects_response=data.get('expects_response') is True or '?' in reply or '？' in reply
+        event=str(data.get('event') or '').strip()[:160]
+        action=str(data.get('activity') or 'hobby')
+        if action not in FLEXIBLE:action='hobby'
+        duration=int(bound(data.get('duration_minutes'),20,120,60))
+        delta=bound(data.get('mood_delta'),-.13,.13,0)
+        emo=str(data.get('emotion') or 'neutral')
+        goal_action=str(data.get('goal_action') or 'hold')
+        note=str(data.get('goal_note') or '').strip()[:130]
+        new_interest=str(data.get('new_interest') or '').strip()[:48]
+        new_goal=str(data.get('new_goal') or '').strip()[:90]
+        memory=str(data.get('memory') or '').strip()[:240]
+        with LOCK,connect() as c:
+            s=refresh(c)
+            # Make a choice only for free time. Work, meals and sleep keep their frame.
+            s['planned_activity']=action
+            s['plan_until']=int(time.time())+duration*60
+            s['next_local_choice']=s['plan_until']
+            s['plan_reason']=event or f'决定继续研究{s["interest"]}'
+            s['mood']=round(max(.12,min(.96,s['mood']+delta)),3)
+            update_emotion(s,emo,random.randint(15,35))
+            mandatory=schedule(datetime.now())
+            can_execute=not mandatory
+            if event and can_execute:
+                s['last_event_text']=event
+                journal(c,'experience',event)
+            elif event:
+                journal(c,'idea','空闲时想试试：'+event)
+            if goal_action=='progress' and can_execute:
+                s['goal_step']=min(20,s.get('goal_step',0)+1)
+                if note:
+                    s['goal_notes']=(s.get('goal_notes') or [])[-9:]+[note]
+                    journal(c,'goal_progress',note)
+            elif goal_action=='complete' and can_execute and s.get('goal_step',0)>=2:
+                done=f'完成了「{s["interest"]}」：{s["goal"]}'
+                memorize(c,'experience',done,4);journal(c,'goal_complete',done)
+                s['goal_step']=0;s['goal_status']='active';s['goal_notes']=[]
+                s['interest']=new_interest or random.choice([x for x in INTERESTS if x!=s['interest']])
+                s['goal']=new_goal or INTEREST_GOALS.get(s['interest'],f'逐步完成与「{s["interest"]}」有关的小计划')
+                s['goal_updated']=date.today().isoformat()
+            elif goal_action=='pivot' and can_execute and new_interest and new_goal and s.get('goal_last_pivot')!=date.today().isoformat():
+                journal(c,'goal_pivot',f'搁置「{s["interest"]}」，改做「{new_interest}」')
+                s['interest']=new_interest;s['goal']=new_goal;s['goal_step']=0;s['goal_notes']=[]
+                s['goal_last_pivot']=date.today().isoformat();s['goal_updated']=date.today().isoformat()
+            # Regular activities keep their schedule; leisure can switch to the AI choice.
+            mandatory=schedule(datetime.now())
+            s['activity']=mandatory or action
+            put_state(c,s)
+            s['thought_error']=''
+            if memory and can_execute:memorize(c,'experience',memory,3)
+            # Casual messages are independent of life progress; events must be executed.
+            today=date.today().isoformat()
+            if s.get('share_date')!=today:
+                s['share_date']=today;s['share_count']=0
+            latest=c.execute("SELECT MAX(at) FROM messages WHERE role='user'").fetchone()[0] or 0
+            last_user_id=c.execute("SELECT COALESCE(MAX(id),0) FROM messages WHERE role='user'").fetchone()[0]
+            pending_question=s.get('last_proactive_question_id',0)>last_user_id
+            allowed=((not expects_response or not pending_question) and (reply_kind=='casual' or (reply_kind=='event' and can_execute and event)) and reply and s.get('share_count',0)<2
+                     and now-s.get('last_share_at',0)>=3*3600 and now-latest>=20*60
+                     and 8<=datetime.now().hour<23 and now>=s.get('quiet_until',0)
+                     and reply!=s.get('last_share_text'))
+            if allowed:
+                sent=c.execute('INSERT INTO messages(at,role,text) VALUES(?,?,?)',(now,'assistant',reply))
+                if expects_response:s['last_proactive_question_id']=sent.lastrowid
+                s['share_count']=s.get('share_count',0)+1
+                s['last_share_at']=now;s['last_share_text']=reply
+                s['recent_shares']=(s.get('recent_shares',[])+[{'at':now,'text':reply,'expects_response':expects_response}])[-6:]
+            else:reply=''
+            put_state(c,s)
+        return ({'reply':reply,'state':s,'source':'mock' if mock_enabled() else 'ai'})
+    finally:THOUGHT_GATE.release()
 
 
 def main():
@@ -745,6 +805,28 @@ def main():
     print(f'小栗记忆：{DB}',flush=True)
     if mock_enabled():print('⚠️ PAL_MOCK_AI=1：开发模拟模式，不是真实 AI',flush=True)
     print('若未设置 API Key，聊天只显示明确的未配置提示，不会伪装成 AI。',flush=True)
-    http.serve_forever()
+    stop = threading.Event()
+    if os.getenv('PAL_BACKGROUND_LIFE') == '1':
+        def run_life():
+            while not stop.is_set():
+                try:
+                    result=advance_life()
+                    if result.get('reply') and os.getenv('PAL_VAPID_PRIVATE'):
+                        from mobile.push import notify
+                        with connect() as c:notify(c)
+                except AIError as exc:
+                    with LOCK, connect() as c:
+                        state = get_state(c)
+                        state.update(thought_error=str(exc), thought_error_at=int(time.time()))
+                        put_state(c, state)
+                except Exception as exc:
+                    print('生活调度失败：', type(exc).__name__, file=sys.stderr, flush=True)
+                stop.wait(60)
+        threading.Thread(target=run_life, daemon=True).start()
+    try:
+        http.serve_forever()
+    finally:
+        stop.set()
+        http.server_close()
 
 if __name__=='__main__':main()

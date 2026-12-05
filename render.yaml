@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: deskpal-mobile-preview
+    runtime: docker
+    region: oregon
+    plan: starter
+    dockerfilePath: ./mobile/render/Dockerfile
+    disk:
+      name: test-memory
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: PAL_TEST_PASSWORD
+        sync: false
+      - key: PAL_VAPID_CONTACT
+        sync: false
