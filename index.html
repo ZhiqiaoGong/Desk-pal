@@ -68,7 +68,7 @@ body.mobile .note,body.mobile #close,body.mobile #chat-size{display:none}
  <div class="ground"></div>
  <div class="bubble hidden" id="bubble" role="status"><div class="tiny" id="bubble-label">小栗的碎碎念</div><div id="bubble-text"></div></div>
  <div class="chat hidden" id="chat">
-  <div class="chat-head"><span>和小栗说说话</span><div class="chat-actions"><button type="button" id="push-toggle" disabled>开启通知</button><button id="chat-size" type="button" aria-label="放大聊天窗口" title="放大聊天窗口" aria-pressed="false">⤢</button><button id="close" type="button" aria-label="关闭聊天">×</button></div></div>
+  <div class="chat-head"><span>和小栗说说话</span><div class="chat-actions"><button type="button" id="push-toggle">开启通知</button><button id="chat-size" type="button" aria-label="放大聊天窗口" title="放大聊天窗口" aria-pressed="false">⤢</button><button id="close" type="button" aria-label="关闭聊天">×</button></div></div>
   <div class="history-tools"><button id="older" type="button" class="hidden">加载失败，点击重试</button><button id="latest" type="button" class="hidden">回到最新消息 ↓</button></div>
   <div class="history" id="history" aria-live="polite"></div>
   <form class="entry" id="form"><textarea id="message" aria-label="给小栗发消息" autocomplete="off" maxlength="600" rows="1" placeholder="说点什么…"></textarea><button id="send" type="submit">发送</button></form>
@@ -550,37 +550,56 @@ start();
 if(desktopChat||mobile)showChat();
 if(mobile && location.protocol==='https:'){
   const button=$('push-toggle');
-  const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;
-  if(!standalone){
-    button.textContent='从主屏幕打开以开启通知';button.disabled=true;
-  }else if(!('serviceWorker' in navigator)||!('Notification' in window)){
-    button.textContent='当前系统不支持通知';button.disabled=true;
-  }else{
-    const setup=async()=>{
-      const [reg,res]=await Promise.all([navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready),fetch('/api/push-key')]);
-      if(!res.ok)throw Error('HTTP '+res.status);
-      const {key}=await res.json();
-      if(!key||!reg.pushManager)throw Error('推送未就绪');
-      const bytes=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-      const existing=await reg.pushManager.getSubscription();
-      if(existing){
-        const saved=await fetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(existing)});
-        if(saved.ok){button.textContent='通知已开启';return;}
-      }
-      button.disabled=false;
-      button.onclick=async()=>{
-        try{
-          if(Notification.permission==='denied')throw Error('请在 iPhone 设置中允许通知');
-          const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
-          const response=await fetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)});
-          if(!response.ok)throw Error('HTTP '+response.status);
-          button.textContent='通知已开启';button.disabled=true;
-        }catch(e){button.textContent='开启失败：'+e.message;}
-      };
-    };
-    button.disabled=true;
-    setup().catch(e=>{button.textContent='通知初始化失败：'+e.message;});
+  let ready=null, busy=false, failure='', enabled=false;
+  const problem=()=>{
+    if(!window.matchMedia('(display-mode: standalone)').matches&&!navigator.standalone)return '在 Safari 分享菜单选择「添加到主屏幕」，再从图标打开。';
+    if(!navigator.serviceWorker||!window.Notification)return '此环境未提供系统通知，请检查 iOS 版本及主屏幕打开方式。';
+    if(Notification.permission==='denied')return '通知权限已关闭，请在 iPhone 设置 → 通知中允许小栗发送通知。';
+    return '';
+  };
+  async function bounded(promise,label){
+    let timer;
+    try{return await Promise.race([promise,new Promise((_,reject)=>{
+      timer=setTimeout(()=>reject(Error(label+'超时')),12000);
+    })]);}finally{clearTimeout(timer);}
   }
+  async function saveSubscription(sub){
+    const res=await bounded(fetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)}),'保存订阅');
+    if(!res.ok)throw Error('保存订阅 HTTP '+res.status);
+    enabled=true;button.textContent='通知已开启';
+  }
+  async function prepare(){
+    busy=true;failure='';button.textContent='正在准备通知…';
+    try{
+      await bounded(navigator.serviceWorker.register('/sw.js'),'注册通知服务');
+      const reg=await bounded(navigator.serviceWorker.ready,'启动通知服务');
+      if(!reg.pushManager)throw Error('当前环境没有推送接口');
+      const res=await bounded(fetch('/api/push-key',{cache:'no-store'}),'获取推送配置');
+      if(!res.ok)throw Error('推送配置 HTTP '+res.status);
+      const {key}=await res.json();
+      if(!key)throw Error('服务端缺少推送配置');
+      const bytes=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+      ready={reg,bytes};
+      const existing=await bounded(reg.pushManager.getSubscription(),'读取订阅');
+      if(existing)await saveSubscription(existing);
+      else button.textContent='开启通知';
+    }catch(err){ready=null;failure=err.message;button.textContent='通知设置 · 重试';}
+    finally{busy=false;}
+  }
+  button.onclick=async()=>{
+    const reason=problem();
+    if(reason){window.alert(reason);return;}
+    if(busy){window.alert(button.textContent);return;}
+    if(enabled){window.alert('此设备的订阅已保存。收到新的主动消息时，系统会显示通知。');return;}
+    if(!ready){if(failure)window.alert(failure+'。点确定后重试。');await prepare();return;}
+    busy=true;button.textContent='正在申请通知…';
+    try{
+      const sub=await bounded(ready.reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:ready.bytes}),'申请系统通知');
+      await saveSubscription(sub);
+    }catch(err){button.textContent='开启通知';window.alert(problem()||err.message);}
+    finally{busy=false;}
+  };
+  if(!problem())prepare();
 }
 if(mobile)setInterval(()=>{if(!document.hidden&&!sending)pullState()},10000);
 })();

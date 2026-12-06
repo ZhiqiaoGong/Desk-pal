@@ -4,6 +4,7 @@
         owner {$PAL_PASSWORD_HASH}
     }
     @assets path /sw.js /manifest.webmanifest /icon.png
+    header /manifest.webmanifest Content-Type application/manifest+json
     handle @assets {
         root * /app/mobile
         file_server
