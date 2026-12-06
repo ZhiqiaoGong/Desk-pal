@@ -79,14 +79,25 @@ with tempfile.TemporaryDirectory() as td:
                 with patch.object(pal,'request_ai',return_value=(json.dumps(payload),{},'MOCK')):
                     assert req(base,'/api/think',{})['reply']==''
             print('PASS casual sharing without progress, silence, and unexecuted event blocked')
-            with patch.object(pal,'datetime',Weekday):
+            with patch.object(pal,'datetime',Weekday), patch.dict(os.environ,DAILY_THOUGHT_LIMIT='12'):
                 def generate(text,expects):
                     prepare()
                     data={'reply':text,'reply_kind':'casual','expects_response':expects,'event':''}
                     with patch.object(pal,'request_ai',return_value=(json.dumps(data),{},'MOCK')) as call:
                         result=req(base,'/api/think',{})
                         assert 'unanswered_proactive_question' in call.call_args.args[2]
+                        prompt=call.call_args.args[2]
+                        ctx=json.loads(prompt.split('角色状态与相关经历：',1)[1].splitlines()[0])
+                        history=ctx['最近聊天']
+                        assert len(history)<=6
+                        assert {'role':'user','text':'昨天那杯冰沙','当地时间':TrueDateTime.fromtimestamp(yesterday).strftime('%Y-%m-%d %H:%M')} in history
                         return result
+                with pal.connect() as c:
+                    yesterday=int(pal.time.time())-86400
+                    c.execute("INSERT INTO messages(at,role,text) VALUES(?,'user','昨天那杯冰沙')",(yesterday,))
+                    s=pal.get_state(c)
+                    s['recent_shares'].append({'at':yesterday,'text':'昨天的冷风'})
+                    pal.put_state(c,s)
                 assert generate('最近在忙什么',True)['reply']
                 assert generate('搬家怎么样了？',False)['reply']==''
                 assert generate('我现在想发会儿呆。',False)['reply']
@@ -94,6 +105,7 @@ with tempfile.TemporaryDirectory() as td:
                     c.execute('INSERT INTO messages(at,role,text) VALUES(?,?,?)',
                               (int(pal.time.time())-1300,'user','换个话题吧'))
                 assert generate('今天在做什么',True)['reply']
+                assert generate('我现在想发会儿呆。',False)['reply']==''
             print('PASS unanswered question blocks followups, allows sharing, resets on any user message')
         finally:
             server.shutdown();server.server_close()
