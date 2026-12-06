@@ -1,5 +1,6 @@
 :{$PORT} {
-    basic_auth {
+    @private not path /sw.js /manifest.webmanifest /icon.png
+    basic_auth @private {
         owner {$PAL_PASSWORD_HASH}
     }
     @assets path /sw.js /manifest.webmanifest /icon.png

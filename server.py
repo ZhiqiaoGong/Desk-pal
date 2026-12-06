@@ -552,7 +552,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if not self.valid_origin():return self.send_json({'error':'仅支持本机访问'},403)
-        if self.path in ('/','/index.html','/mobile'):
+        if os.getenv('PAL_PUBLIC_ORIGIN') and urlsplit(self.path).path in ('/', '/index.html', '/mobile/'):
+            self.send_response(302)
+            self.send_header('Location','/mobile')
+            self.end_headers()
+            return
+        if urlsplit(self.path).path in ('/','/index.html','/mobile'):
             data=(ROOT/'index.html').read_bytes()
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')

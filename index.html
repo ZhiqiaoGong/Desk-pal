@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><link rel="apple-touch-icon" href="/icon.png">
 <title>小栗的角落 · v6.0</title>
 <style>
 :root { color-scheme: light; font-family: -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif; color:#544558; }
@@ -227,7 +228,7 @@ async function pullState(){
    offlineTick();if(!sending)setStatus(connectionStatus());showTime();return;}
  try{
    const res=await fetch('/api/state',{signal:AbortSignal.timeout(5000),cache:'no-store'});
-   if(!res.ok)throw new Error('无法读取小栗的状态');
+   if(!res.ok)throw new Error('HTTP '+res.status);
    const data=await res.json();
    state=data.state;serverConnected=true;
    const caps=data.capabilities||{};
@@ -247,7 +248,8 @@ async function pullState(){
      $('older').classList.add('hidden');
      if(chatOpen)renderHistory();
    }
- }catch{serverConnected=false;chatReady=false;thoughtReady=false;simulated=false;
+ }catch(err){serverConnected=false;chatReady=false;thoughtReady=false;simulated=false;
+   if(mobile){setStatus('共享服务连接失败：'+err.message+'，稍后自动重试');return;}
    offlineTick();if(!sending)setStatus(connectionStatus());}
  showTime();
 }
@@ -274,6 +276,7 @@ async function submit(ev){
    setStatus('动作指令已执行');$('message').focus();return;
  }
  if(!serverConnected){
+   if(mobile){$('message').value=msg;setStatus('尚未连接共享服务，消息未发送');return;}
    const reply=offlineReply(msg);
    add('user',msg);add('assistant','[离线预设] '+reply);
    history.push({role:'user',content:msg},{role:'assistant',content:'[离线预设] '+reply});
@@ -530,26 +533,37 @@ if(desktopMode){
 }
 start();
 if(desktopChat||mobile)showChat();
-if(mobile && location.protocol==='https:' && 'serviceWorker' in navigator){
-  const link=document.createElement('link');link.rel='manifest';link.href='/manifest.webmanifest';document.head.appendChild(link);
-  (async()=>{
-    await navigator.serviceWorker.register('/sw.js');
-    const reg=await navigator.serviceWorker.ready;
-    if(!reg.pushManager)return;
-    const {key}=await (await fetch('/api/push-key')).json();
-    if(!key)return;
-    const button=document.createElement('button');button.textContent='开启通知';
-    $('chat-size').parentElement.appendChild(button);
-    button.onclick=async()=>{
-      try{
-        const bytes=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
-        const sub=await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
-        const res=await fetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)});
-        if(!res.ok)throw Error();
-        button.textContent='通知已开启';button.disabled=true;
-      }catch{setStatus('请从主屏幕打开小栗，并允许通知后重试');}
+if(mobile && location.protocol==='https:'){
+  const button=document.createElement('button');
+  button.textContent='开启通知';
+  $('chat-size').parentElement.appendChild(button);
+  const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+  if(!standalone){
+    button.textContent='从主屏幕打开以开启通知';button.disabled=true;
+  }else if(!('serviceWorker' in navigator)||!('Notification' in window)){
+    button.textContent='当前系统不支持通知';button.disabled=true;
+  }else{
+    const setup=async()=>{
+      const [reg,res]=await Promise.all([navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready),fetch('/api/push-key')]);
+      if(!res.ok)throw Error('HTTP '+res.status);
+      const {key}=await res.json();
+      if(!key||!reg.pushManager)throw Error('推送未就绪');
+      const bytes=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+      button.disabled=false;
+      button.onclick=async()=>{
+        try{
+          const permission=await Notification.requestPermission();
+          if(permission!=='granted')throw Error('请在 iPhone 设置中允许通知');
+          const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+          const response=await fetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)});
+          if(!response.ok)throw Error('HTTP '+response.status);
+          button.textContent='通知已开启';button.disabled=true;
+        }catch(e){button.textContent='开启失败：'+e.message;}
+      };
     };
-  })().catch(()=>setStatus('通知服务暂不可用'));
+    button.disabled=true;
+    setup().catch(e=>{button.textContent='通知初始化失败：'+e.message;});
+  }
 }
 if(mobile)setInterval(()=>{if(!document.hidden&&!sending)pullState()},10000);
 })();
