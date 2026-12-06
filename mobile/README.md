@@ -6,3 +6,7 @@
 2. 给 Python 服务设置 PAL_VAPID_PRIVATE（私钥文件路径）、PAL_VAPID_PUBLIC、PAL_VAPID_CONTACT（mailto: 联系地址）、PAL_PUBLIC_ORIGIN（完整 HTTPS 来源，无尾斜杠）、PAL_BACKGROUND_LIFE=1 和 TZ=America/Los_Angeles。测试环境设置 PAL_MOCK_AI=1，PAL_DB 指向单独的测试 SQLite 文件。运行 python3 server.py。
 3. 给 Caddy 设置 PAL_HOST（域名）、PAL_PASSWORD_HASH（用 caddy hash-password 交互生成）、PAL_ASSET_DIR（mobile 的绝对路径），使用此目录的 Caddyfile 启动。登录名为 owner。正式持续运行时，用系统服务管理这两个进程。
 4. 在 iPhone 的 Safari 中打开 https://你的域名/mobile 并登录，添加到主屏幕。打开主屏幕版，点「开启通知」。在 Mac 浏览器打开同一地址即可使用同一测试账户。桌面原生应用目前仍使用本机数据库。
+
+## Render 测试账号的模型开关
+
+在测试服务的 Environment 中设置 `PAL_AI_MODE`。默认值 `mock` 使用模拟回复。`gemini` 使用真实聊天和自主生活模型，需要同时设置私密变量 `GEMINI_API_KEY`。保存并重新部署后生效。切回 `mock` 同样需要重新部署，两种模式都使用原有测试磁盘上的 SQLite。聊天和自主生活默认每天分别最多请求 80 次和 8 次。
