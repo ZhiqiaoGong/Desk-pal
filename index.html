@@ -47,8 +47,10 @@ body.desktop-chat .note,body.desktop-chat .avatar,body.desktop-chat .bubble,body
 body.desktop-chat .chat,body.desktop-chat .chat.expanded{position:fixed;inset:10px;width:auto;height:auto;display:flex;flex-direction:column;padding:12px;animation:none;box-shadow:0 3px 8px #5b48631c}
 body.desktop-chat .history{flex:1;min-height:0;height:auto}
 body.desktop-chat .line{font-size:14px}
-body.mobile .corner{inset:0;width:100%;height:100dvh}
-body.mobile .chat{position:absolute;inset:0;width:100%;height:100%;max-height:none;display:flex;flex-direction:column;padding-bottom:max(12px,env(safe-area-inset-bottom))}
+body.mobile .corner{--stage:clamp(78px,19dvh,148px);inset:0;width:100%;height:100dvh}
+body.mobile .avatar{width:var(--stage);height:var(--stage);top:0;bottom:auto;left:50%;right:auto;transform:translateX(-50%);pointer-events:none}
+body.mobile .ground{display:none}
+body.mobile .chat{position:absolute;inset:var(--stage) 0 0;width:100%;height:auto;max-height:none;display:flex;flex-direction:column;padding-bottom:max(12px,env(safe-area-inset-bottom))}
 body.mobile .history{flex:1;min-height:0}
 body.mobile .note,body.mobile #close,body.mobile #chat-size{display:none}
 </style>
@@ -87,7 +89,13 @@ const desktopPet=desktopMode==='#desktop-pet',desktopChat=desktopMode==='#deskto
 function nativeMessage(body){if(desktopMode)window.webkit.messageHandlers.desktop.postMessage(body);}
 if(desktopMode)document.body.classList.add(desktopPet?'desktop-pet':'desktop-chat');
 const mobile=location.pathname==='/mobile';
-if(mobile)document.body.classList.add('mobile');
+if(mobile){
+  document.body.classList.add('mobile');
+  $('avatar').removeAttribute('tabindex');
+  $('avatar').removeAttribute('role');
+  $('avatar').removeAttribute('aria-label');
+  $('avatar').removeAttribute('title');
+}
 let backgroundLife=false,lastSyncId=0;
 const isFile=location.protocol==='file:';const isLocalServer=location.hostname==='127.0.0.1'||location.hostname==='localhost';
 function save(){try{localStorage.setItem(STORE,JSON.stringify(demo))}catch{}}
@@ -318,7 +326,7 @@ function draw(ms,scheduleNext=true){
  const c=ctx;c.clearRect(0,0,128,128);c.imageSmoothingEnabled=false;
  const demonstrating=Date.now()<demoUntil;
  let activity=demonstrating?demoAction:(state.activity||'rest');
- if((chatOpen||(desktopPet&&window.desktopChatVisible))&&!demonstrating&&activity==='sleep')activity='rest'; // She wakes to talk; persistent sleep schedule is unchanged.
+ if(((chatOpen&&!mobile)||(desktopPet&&window.desktopChatVisible))&&!demonstrating&&activity==='sleep')activity='rest'; // She wakes to talk; persistent sleep schedule is unchanged.
  const mood=Number(state.mood??.55),t=ms/1000;
  const emotion=Date.now()<demoEmotionUntil?demoEmotion:(state.emotion||'neutral');
  const walking=activity==='walk', sleeping=activity==='sleep', working=activity==='work', reading=activity==='read', cooking=activity==='cook', hobby=activity==='hobby';
