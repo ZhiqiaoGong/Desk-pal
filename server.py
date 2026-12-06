@@ -557,7 +557,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Location','/mobile')
             self.end_headers()
             return
-        if urlsplit(self.path).path in ('/','/index.html','/mobile'):
+        if urlsplit(self.path).path in ('/','/index.html','/mobile','/desktop'):
             data=(ROOT/'index.html').read_bytes()
             self.send_response(200)
             self.send_header('Content-Type','text/html; charset=utf-8')

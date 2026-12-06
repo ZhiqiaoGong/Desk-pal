@@ -95,6 +95,7 @@ const desktopMode=typeof window!=='undefined'&&window.webkit?.messageHandlers?.d
 const desktopPet=desktopMode==='#desktop-pet',desktopChat=desktopMode==='#desktop-chat';
 function nativeMessage(body){if(desktopMode)window.webkit.messageHandlers.desktop.postMessage(body);}
 if(desktopMode)document.body.classList.add(desktopPet?'desktop-pet':'desktop-chat');
+const cloudDesktop=!!desktopMode && location.origin==='https://deskpal-mobile-preview.onrender.com';
 const mobile=location.pathname==='/mobile';
 if(mobile){
   document.body.classList.add('mobile');
@@ -239,7 +240,7 @@ function connectionStatus(){
  return '真实 AI 已配置 · 可以聊天';
 }
 async function pullState(){
- if(isFile||(!isLocalServer&&!(mobile&&location.protocol==='https:'))){serverConnected=false;chatReady=false;thoughtReady=false;simulated=false;
+ if(isFile||(!isLocalServer&&!cloudDesktop&&!(mobile&&location.protocol==='https:'))){serverConnected=false;chatReady=false;thoughtReady=false;simulated=false;
    offlineTick();if(!sending)setStatus(connectionStatus());showTime();return;}
  try{
    const res=await fetch('/api/state',{signal:AbortSignal.timeout(5000),cache:'no-store'});
@@ -264,7 +265,7 @@ async function pullState(){
      if(chatOpen)renderHistory();
    }
  }catch(err){serverConnected=false;chatReady=false;thoughtReady=false;simulated=false;
-   if(mobile){setStatus('共享服务连接失败：'+err.message+'，稍后自动重试');return;}
+   if(mobile||cloudDesktop){setStatus('共享服务连接失败：'+err.message+'，稍后自动重试');return;}
    offlineTick();if(!sending)setStatus(connectionStatus());}
  showTime();
 }
@@ -291,7 +292,7 @@ async function submit(ev){
    setStatus('动作指令已执行');$('message').focus();return;
  }
  if(!serverConnected){
-   if(mobile){$('message').value=msg;setStatus('尚未连接共享服务，消息未发送');return;}
+   if(mobile||cloudDesktop){$('message').value=msg;setStatus('尚未连接共享服务，消息未发送');return;}
    const reply=offlineReply(msg);
    add('user',msg);add('assistant','[离线预设] '+reply);
    history.push({role:'user',content:msg},{role:'assistant',content:'[离线预设] '+reply});
@@ -611,7 +612,7 @@ if(mobile && location.protocol==='https:'){
   };
   if(!problem())prepare();
 }
-if(mobile)setInterval(()=>{if(!document.hidden&&!sending)pullState()},10000);
+if(mobile||cloudDesktop)setInterval(()=>{if(!document.hidden&&!sending)pullState()},10000);
 })();
 </script>
 </body>

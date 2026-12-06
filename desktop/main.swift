@@ -18,6 +18,9 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     var chatView: WKWebView!
     var process: Process?
     var output: Pipe?
+    let cloudURL = URL(string: "https://deskpal-mobile-preview.onrender.com")!
+    var cloudMode = false
+    var previewCredential: URLCredential?
     var baseURL: URL?
     var statusItem: NSStatusItem!
     var quitting = false
@@ -79,6 +82,9 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         }
         sizes.submenu = sizeMenu
         status.addItem(sizes)
+        let sync = NSMenuItem(title: "手机同步测试", action: #selector(toggleSync), keyEquivalent: "")
+        sync.target = self
+        status.addItem(sync)
         status.addItem(.separator())
         status.addItem(withTitle: "退出小栗", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         statusItem.menu = status
@@ -328,8 +334,58 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
               let url = URL(string: outputText[range].trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
         started = true
         baseURL = url
-        petView.load(URLRequest(url: URL(string: url.absoluteString + "/#desktop-pet")!))
-        chatView.load(URLRequest(url: URL(string: url.absoluteString + "/#desktop-chat")!))
+        loadCompanion()
+    }
+
+    func loadCompanion() {
+        guard let url = cloudMode ? cloudURL : baseURL else { return }
+        let path = cloudMode ? "/desktop" : "/"
+        hasPetGeometry = false
+        petView.load(URLRequest(url: URL(string: url.absoluteString + path + "#desktop-pet")!))
+        chatView.load(URLRequest(url: URL(string: url.absoluteString + path + "#desktop-chat")!))
+    }
+
+    @objc func toggleSync(_ item: NSMenuItem) {
+        guard started else { return }
+        if !cloudMode {
+            let alert = NSAlert()
+            alert.messageText = "连接手机测试账号"
+            alert.informativeText = "输入 iPhone 上 owner 账号使用的测试密码。"
+            let field = NSSecureTextField(frame: NSRect(x: 0,y: 0,width: 280,height: 26))
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+            alert.addButton(withTitle: "连接")
+            alert.addButton(withTitle: "取消")
+            guard alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty else { return }
+            previewCredential = URLCredential(user: "owner", password: field.stringValue, persistence: .none)
+        } else { previewCredential = nil }
+        cloudMode.toggle()
+        item.state = cloudMode ? .on : .off
+        loadCompanion()
+    }
+
+    func trusted(_ url: URL?) -> Bool {
+        guard let url, let expected = cloudMode ? cloudURL : baseURL else { return false }
+        return url.scheme == expected.scheme && url.host == expected.host && url.port == expected.port
+    }
+
+    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        if space.authenticationMethod == NSURLAuthenticationMethodHTTPBasic {
+            if cloudMode, space.protocol == "https", space.host == cloudURL.host, space.port == 443,
+               challenge.previousFailureCount == 0, let credential = previewCredential {
+                completionHandler(.useCredential, credential)
+            } else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+                if cloudMode && webView === chatView {
+                    let alert = NSAlert()
+                    alert.messageText = "手机测试账号登录失败"
+                    alert.informativeText = "请关闭菜单里的手机同步测试，再重新输入密码。"
+                    alert.runModal()
+                }
+            }
+        } else { completionHandler(.performDefaultHandling,nil) }
     }
 
     func fail(_ message: String) {
@@ -412,8 +468,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.host == "127.0.0.1",
-              message.frameInfo.request.url?.port == baseURL?.port,
+        guard message.frameInfo.isMainFrame, trusted(message.frameInfo.request.url),
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         switch action {
         case "saveOpening":
@@ -441,7 +496,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
-        if url.scheme == "about" || (url.host == "127.0.0.1" && url.port == baseURL?.port) {
+        if url.scheme == "about" || trusted(url) {
             decisionHandler(.allow)
         } else { decisionHandler(.cancel) }
     }
