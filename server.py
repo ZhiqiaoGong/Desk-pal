@@ -381,7 +381,7 @@ def context(c,s,query='',recent_count=8, *, dated_chat=False):
          '当地时间':datetime.now().strftime('%Y-%m-%d %H:%M'),
          '正在':ACT[s['activity']],'情绪':s['mood'],'精力':s['energy'],
          '兴趣':s['interest'],'目标':s.get('goal'),'目标状态':s.get('goal_status'),
-         '进度':s.get('goal_step'),'研究记录':s.get('goal_notes',[])[-4:],
+         '进度':s.get('goal_step'),'研究记录':s.get('goal_notes',[])[-10 if dated_chat else -4:],
          '当前活动安排说明（可能是计划）':s.get('plan_reason'),'当前表情':s.get('emotion'),
          '外星信号支线进度':s['plot_step'] if any(k in query for k in ('天线','外星','信号','母星')) else None,
          '已记录的近期经历':events,'想法与计划':plans,
@@ -739,22 +739,22 @@ def advance_life():
             pending_question=s.get('last_proactive_question_id',0)>last_user_id
             contact={'seconds_since_user_message':max(0,now-user_row['at']) if user_row else None,
                      'unanswered_proactive_question':pending_question}
-            midnight=int(datetime.fromtimestamp(now).replace(hour=0,minute=0,second=0,microsecond=0).timestamp())
-            shares_today=[item for item in s.get('recent_shares',[]) if item.get('at',0)>=midnight]
+            recent_shares=[{'当地时间':datetime.fromtimestamp(item['at']).strftime('%Y-%m-%d %H:%M'),
+                            '内容':item['text']} for item in s.get('recent_shares',[])[-6:]]
             prompt=(
                 '主动联系状态：'+json.dumps(contact,ensure_ascii=False)+'\n'
                 '角色状态与相关经历：'+context(c,s,recent_count=6,dated_chat=True)+ '\n'
                 '你在决定接下来生活里发生的一小段事。优先沿用已有兴趣和目标，不要每天换。'
                 '生活规划与主动聊天分别决定：有进展也不一定发消息，没进展不需要汇报没进展。'
                 'reply可以是自己的看法、偏好、假设、随口闲聊或对具体事情的好奇，不必围绕本次event或当前兴趣。没有自然想说的话就留空，不为每天凑次数。'
-                '看看最近主动说过的内容，同一主题最近反复出现就先放下，换措辞或同类小事不算换话题；不需要轮流套用固定话题类型。'
+                '看看最近主动说过的内容，同一主题最近反复出现就先放下，重复练习只记日记。相同话题有新的趣事、看法或真想问的问题仍可以聊；不需要轮流套用固定话题类型。'
                 '这次可以分享自己的事、随口聊、问用户近况或不发，自然选择，不按比例轮换。距离上次聊天的时间只是参考，不是到点问候的任务。'
                 '可以偶尔问在干嘛，也可以根据已记录的事情问近况；先看是否已有答案，不反复追踪旧事。不要催回复、猜测沉默的原因、固定反问或总结人生意义。'
                 '如果unanswered_proactive_question为true，不再向用户提问或索要回应；仍可分享自己的事或不发。'
                 'expects_response表示这条消息是否向用户提问或邀请其回答，无论有没有问号都要准确标记；修辞性自问不算。'
                 'reply_kind为event时只能分享本次event；为casual时只能基于已记录事实谈观点、当下想法或假设，不能把本次未确认event、计划或编造的外出见闻说成已发生。'
                 '根据每句话的当地时间和说话人理解前后文。可以自然问起昨天或更早的事，不默认当时的处境还在持续，也不用刻意报日期。'
-                '今天已发出的主动消息：'+json.dumps(shares_today,ensure_ascii=False)+'\n'
+                '最近已发出的主动消息：'+json.dumps(recent_shares,ensure_ascii=False)+'\n'
                 '生活基础作息由程序负责，只有空闲活动可以选择。'
                 '必须返回单个JSON对象，所有键都出现：'
                 '{"reply":"50字以内，自然想对用户说的话，也可为空",'
@@ -765,12 +765,12 @@ def advance_life():
                 '"event":"这次发生了什么具体的小事件",'
                 '"mood_delta":0.04,'
                 '"emotion":"curious|happy|proud|annoyed|sad|sleepy|content|neutral",'
-                '"goal_action":"progress|hold|complete|pivot",'
+                '"goal_action":"progress|hold|complete|pivot|start",'
                 '"goal_note":"如果推进了目标，写本次进展",'
                 '"new_interest":"仅真正转向新兴趣时填写，否则空",'
-                '"new_goal":"仅真正转向/完成目标时填写，否则空",'
+                '"new_goal":"仅start或pivot时填写，否则空",'
                 '"memory":"值得长久记住的事或空字符串"}。'
-                '优先progress或hold。今天的经历应是地球上可发生的具体小事：生活、工作、适应社会或兴趣进度。不假装用户做过任何事。不主动加入母星信号，除非当前已有该支线且确实相关。' )
+                '先核对目标与研究记录：已有记录或本次实际经历满足目标就complete，并将那条证据原文填入goal_note；重复练习或改写已有进展选hold，只有新成果才progress。空档期可以正常过日子，后来有具体想做的事才start。今天的经历应是地球上可发生的具体小事：生活、工作、适应社会或兴趣进度。不假装用户做过任何事。不主动加入母星信号，除非当前已有该支线且确实相关。' )
         raw,usage,model=request_ai(which,THOUGHT_SYSTEM,prompt,550,'thought')
         with LOCK,connect() as c:
             save_usage(c,'thought',which,model,usage)
@@ -810,22 +810,23 @@ def advance_life():
                 journal(c,'experience',event)
             elif event:
                 journal(c,'idea','空闲时想试试：'+event)
-            if goal_action=='progress' and can_execute:
+            notes=s.get('goal_notes',[])
+            active=s.get('goal_status')=='active'
+            if goal_action=='progress' and active and can_execute and note and note not in notes:
                 s['goal_step']=min(20,s.get('goal_step',0)+1)
-                if note:
-                    s['goal_notes']=(s.get('goal_notes') or [])[-9:]+[note]
-                    journal(c,'goal_progress',note)
-            elif goal_action=='complete' and can_execute and s.get('goal_step',0)>=2:
-                done=f'完成了「{s["interest"]}」：{s["goal"]}'
+                s['goal_notes']=notes[-9:]+[note]
+                journal(c,'goal_progress',note)
+            elif goal_action=='complete' and active and note and (note in notes or (can_execute and note==event)):
+                done=f'完成了「{s["goal"]}」：{note}'
                 memorize(c,'experience',done,4);journal(c,'goal_complete',done)
-                s['goal_step']=0;s['goal_status']='active';s['goal_notes']=[]
-                s['interest']=new_interest or random.choice([x for x in INTERESTS if x!=s['interest']])
-                s['goal']=new_goal or INTEREST_GOALS.get(s['interest'],f'逐步完成与「{s["interest"]}」有关的小计划')
-                s['goal_updated']=date.today().isoformat()
-            elif goal_action=='pivot' and can_execute and new_interest and new_goal and s.get('goal_last_pivot')!=date.today().isoformat():
-                journal(c,'goal_pivot',f'搁置「{s["interest"]}」，改做「{new_interest}」')
-                s['interest']=new_interest;s['goal']=new_goal;s['goal_step']=0;s['goal_notes']=[]
-                s['goal_last_pivot']=date.today().isoformat();s['goal_updated']=date.today().isoformat()
+                s.update(goal='',goal_step=0,goal_status='idle',goal_notes=[],goal_updated=date.today().isoformat())
+            elif can_execute and new_goal and ((goal_action=='start' and not active)
+                    or (goal_action=='pivot' and active and new_interest and s.get('goal_last_pivot')!=date.today().isoformat())):
+                if active:
+                    journal(c,'goal_pivot',f'搁置「{s["interest"]}」，改做「{new_interest}」')
+                    s['goal_last_pivot']=date.today().isoformat()
+                s.update(interest=new_interest or s['interest'],goal=new_goal,goal_step=0,goal_status='active',
+                         goal_notes=[],goal_updated=date.today().isoformat())
             # Regular activities keep their schedule; leisure can switch to the AI choice.
             mandatory=schedule(datetime.now())
             s['activity']=mandatory or action

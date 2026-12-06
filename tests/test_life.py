@@ -107,6 +107,28 @@ with tempfile.TemporaryDirectory() as td:
                 assert generate('今天在做什么',True)['reply']
                 assert generate('我现在想发会儿呆。',False)['reply']==''
             print('PASS unanswered question blocks followups, allows sharing, resets on any user message')
+            with patch.dict(os.environ,DAILY_THOUGHT_LIMIT='24'):
+                learned='完成了青椒炒肉的调料配比最终化，达到了稳定复现的标准。'
+                peeling='完成了西红柿去皮技巧的实践，优化了西红柿炒鸡蛋的口感处理。'
+                with pal.connect() as c:
+                    s=pal.get_state(c)
+                    s.update(goal='学会一道便宜、好吃、稳定能复现的晚饭',goal_notes=[learned,peeling],goal_step=16)
+                    pal.put_state(c,s)
+                def decide(**choice):
+                    prepare()
+                    with patch.object(pal,'request_ai',return_value=(json.dumps(choice),{},'MOCK')):
+                        return req(base,'/api/think',{})
+                repeated=decide(goal_action='progress',goal_note=peeling,event='晚饭做了番茄炒蛋',
+                                reply_kind='casual',reply='下雨的声音真好听。')
+                assert repeated['state']['goal_step']==16 and repeated['reply']=='下雨的声音真好听。'
+                assert decide(goal_action='complete',goal_note='尚未发生')['state']['goal_status']=='active'
+                done=decide(goal_action='complete',goal_note=learned,new_goal='立刻研究新菜')['state']
+                assert done['goal_status']=='idle' and not done['goal']
+                assert decide(goal_action='hold')['state']['goal_status']=='idle'
+                assert decide(goal_action='start',new_goal='画一张书店明信片')['state']['goal']=='画一张书店明信片'
+                with pal.connect() as c:
+                    assert c.execute("SELECT count(*) FROM memories WHERE text LIKE ?",('%'+learned+'%',)).fetchone()[0]==1
+                print('PASS repeated practice, independent share, grounded completion, idle and restart')
         finally:
             server.shutdown();server.server_close()
     os.environ.pop('PAL_MOCK_AI',None)
