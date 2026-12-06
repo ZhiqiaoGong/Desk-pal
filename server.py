@@ -593,7 +593,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self.valid_origin():return self.send_json({'error':'仅支持本机访问'},403)
-        if self.path not in ('/api/chat','/api/think','/api/subscribe'):return self.send_json({'error':'not found'},404)
+        if self.path not in ('/api/chat','/api/think','/api/subscribe','/api/push-test'):return self.send_json({'error':'not found'},404)
         if not self.headers.get('Content-Type','').startswith('application/json'):
             return self.send_json({'error':'需要 JSON 请求'},415)
         try:
@@ -603,6 +603,24 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload,dict):return self.send_json({'error':'请求内容无效'},400)
         except (ValueError,TypeError,json.JSONDecodeError):return self.send_json({'error':'无效 JSON'},400)
         try:
+            if self.path=='/api/push-test':
+                if not mock_enabled() or not os.getenv('PAL_PUBLIC_ORIGIN'):return self.send_json({},404)
+                endpoint=payload.get('endpoint')
+                with LOCK,connect() as c:
+                    if not c.execute("SELECT 1 FROM sqlite_master WHERE name='push_devices'").fetchone() or not c.execute('SELECT 1 FROM push_devices WHERE endpoint=?',(endpoint,)).fetchone():
+                        return self.send_json({'error':'请先开启通知'},400)
+                    state=get_state(c)
+                    now=int(time.time())
+                    if now-state.get('push_test_at',0)<60:return self.send_json({'error':'请一分钟后重试'},429)
+                    state['push_test_at']=now
+                    put_state(c,state)
+                def deliver():
+                    from mobile.push import notify
+                    with connect() as c:notify(c,test_endpoint=endpoint)
+                timer=threading.Timer(20,deliver)
+                timer.daemon=True
+                timer.start()
+                return self.send_json({'scheduled':True})
             if self.path=='/api/subscribe':
                 if not os.getenv('PAL_PUBLIC_ORIGIN'):return self.send_json({},404)
                 from mobile.push import subscribe

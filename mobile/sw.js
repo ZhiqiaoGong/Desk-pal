@@ -1,5 +1,5 @@
 self.addEventListener('push', event => {
-  event.waitUntil(self.registration.showNotification('小栗', {body:'给你发了一条消息',tag:'deskpal-chat'}));
+  event.waitUntil(self.registration.showNotification('小栗', {body:event.data?.text()==='test'?'锁屏通知测试成功':'给你发了一条消息',tag:'deskpal-chat'}));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();

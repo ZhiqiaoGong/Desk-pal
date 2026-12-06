@@ -550,7 +550,7 @@ start();
 if(desktopChat||mobile)showChat();
 if(mobile && location.protocol==='https:'){
   const button=$('push-toggle');
-  let ready=null, busy=false, failure='', enabled=false;
+  let subscribedEndpoint=null, ready=null, busy=false, failure='', enabled=false;
   const problem=()=>{
     if(!window.matchMedia('(display-mode: standalone)').matches&&!navigator.standalone)return '在 Safari 分享菜单选择「添加到主屏幕」，再从图标打开。';
     if(!navigator.serviceWorker||!window.Notification)return '此环境未提供系统通知，请检查 iOS 版本及主屏幕打开方式。';
@@ -566,7 +566,7 @@ if(mobile && location.protocol==='https:'){
   async function saveSubscription(sub){
     const res=await bounded(fetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)}),'保存订阅');
     if(!res.ok)throw Error('保存订阅 HTTP '+res.status);
-    enabled=true;button.textContent='通知已开启';
+    subscribedEndpoint=sub.endpoint;enabled=true;button.textContent='测试锁屏通知';
   }
   async function prepare(){
     busy=true;failure='';button.textContent='正在准备通知…';
@@ -590,7 +590,17 @@ if(mobile && location.protocol==='https:'){
     const reason=problem();
     if(reason){window.alert(reason);return;}
     if(busy){window.alert(button.textContent);return;}
-    if(enabled){window.alert('此设备的订阅已保存。收到新的主动消息时，系统会显示通知。');return;}
+    if(enabled){
+      busy=true;
+      try{
+        const res=await bounded(fetch('/api/push-test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({endpoint:subscribedEndpoint})}),'安排测试');
+        const result=await res.json();
+        if(!res.ok)throw Error(result.error||'测试不可用');
+        window.alert('现在可以锁屏，服务器将在 20 秒后发送测试通知。');
+      }catch(err){window.alert(err.message);}
+      finally{busy=false;}
+      return;
+    }
     if(!ready){if(failure)window.alert(failure+'。点确定后重试。');await prepare();return;}
     busy=true;button.textContent='正在申请通知…';
     try{
