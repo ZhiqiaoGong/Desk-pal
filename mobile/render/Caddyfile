@@ -1,5 +1,5 @@
 :{$PORT} {
-    @private not path /sw.js /manifest.webmanifest /icon.png
+    @private not path / /index.html /mobile /mobile/ /phone-api/* /sw.js /manifest.webmanifest /icon.png
     basic_auth @private {
         owner {$PAL_PASSWORD_HASH}
     }
@@ -12,6 +12,8 @@
     handle {
         reverse_proxy 127.0.0.1:8765 {
             header_up Host localhost
+            header_up -X-Pal-Login
+            header_up -X-Forwarded-User
         }
     }
 }

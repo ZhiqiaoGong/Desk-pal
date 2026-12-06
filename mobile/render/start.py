@@ -1,3 +1,4 @@
+import hashlib
 import base64
 import os
 from pathlib import Path
@@ -27,7 +28,7 @@ password = env.pop('PAL_TEST_PASSWORD')
 if len(password) < 12:
     sys.exit('Set a test password with at least 12 characters')
 hashed = subprocess.run(['caddy','hash-password'], input=password.encode(), capture_output=True, check=True).stdout.decode().strip()
-env.update(PAL_DB='/var/data/test.sqlite3', PAL_VAPID_PRIVATE=str(keyfile),
+env.update(PAL_SESSION_KEY=hashlib.pbkdf2_hmac('sha256',password.encode(),keyfile.read_bytes(),100000).hex(), PAL_DB='/var/data/test.sqlite3', PAL_VAPID_PRIVATE=str(keyfile),
            PAL_VAPID_PUBLIC=base64.urlsafe_b64encode(point).decode().rstrip('='),
            PAL_PUBLIC_ORIGIN=env['RENDER_EXTERNAL_URL'], PAL_BACKGROUND_LIFE='1',
            CHAT_PROVIDER='gemini', THOUGHT_PROVIDER='gemini',

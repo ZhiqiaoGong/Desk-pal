@@ -6,6 +6,8 @@ durable SQLite memories and expressive pixel animation.
 """
 from __future__ import annotations
 
+import hmac
+from http.cookies import SimpleCookie, CookieError
 import json
 import os
 import random
@@ -550,7 +552,25 @@ class Handler(BaseHTTPRequestHandler):
             return origin == public
         return not origin or bool(re.fullmatch(r'https?://(127\.0\.0\.1|localhost)(:\d+)?',origin))
 
+    def phone_session(self):
+        if not self.path.startswith('/phone-api/'):
+            return True
+        key=os.getenv('PAL_SESSION_KEY')
+        try:
+            cookies=SimpleCookie(self.headers.get('Cookie',''))
+            expiry, signature=cookies['__Host-pal'].value.split('.')
+            valid=key and int(expiry)>time.time() and hmac.compare_digest(
+                hmac.digest(key.encode(),expiry.encode(),'sha256').hex(), signature)
+        except (ValueError,KeyError,CookieError,TypeError):
+            valid=False
+        if not valid:
+            self.send_json({'error':'请登录'},401)
+            return False
+        self.path='/api/'+self.path[len('/phone-api/'):]
+        return True
+
     def do_GET(self):
+        if not self.phone_session():return
         if not self.valid_origin():return self.send_json({'error':'仅支持本机访问'},403)
         if os.getenv('PAL_PUBLIC_ORIGIN') and urlsplit(self.path).path in ('/', '/index.html', '/mobile/'):
             self.send_response(302)
@@ -592,7 +612,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({'error':'not found'},404)
 
     def do_POST(self):
+        if not self.phone_session():return
         if not self.valid_origin():return self.send_json({'error':'仅支持本机访问'},403)
+        if self.path=='/phone-login' and os.getenv('PAL_SESSION_KEY') and self.headers.get('Origin')==os.getenv('PAL_PUBLIC_ORIGIN'):
+            # Render proxy requires valid Basic credentials on this exact route.
+            expiry=str(int(time.time())+30*86400)
+            signature=hmac.digest(os.environ['PAL_SESSION_KEY'].encode(),expiry.encode(),'sha256').hex()
+            self.send_response(204)
+            self.send_header('Set-Cookie',f'__Host-pal={expiry}.{signature}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=2592000')
+            self.send_header('Cache-Control','no-store')
+            self.end_headers()
+            return
         if self.path not in ('/api/chat','/api/think','/api/subscribe','/api/push-test'):return self.send_json({'error':'not found'},404)
         if not self.headers.get('Content-Type','').startswith('application/json'):
             return self.send_json({'error':'需要 JSON 请求'},415)

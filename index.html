@@ -60,9 +60,11 @@ body.mobile .chat-head #push-toggle{width:auto;height:auto;min-height:40px;max-w
 body.mobile .entry textarea{font-size:16px;line-height:22px}
 body.mobile .line{font-size:15px;line-height:1.55}
 body.mobile .note,body.mobile #close,body.mobile #chat-size{display:none}
+#phone-login{border:0;border-radius:18px;padding:24px;color:#55475e}#phone-login input{font:16px system-ui;padding:8px;margin:12px 6px 0 0}
 </style>
 </head>
 <body>
+<dialog id="phone-login"><form id="phone-form"><label>登录小栗<br><input type="password" autocomplete="current-password" required placeholder="手机测试密码"></label><button>登录</button><p id="login-msg"></p></form></dialog>
 <div class="note"><b>小栗住在这里。</b><div>点点她，就可以说话。</div><div id="dayline"></div></div>
 <section class="corner" aria-label="小栗的角落">
  <div class="ground"></div>
@@ -97,6 +99,20 @@ function nativeMessage(body){if(desktopMode)window.webkit.messageHandlers.deskto
 if(desktopMode)document.body.classList.add(desktopPet?'desktop-pet':'desktop-chat');
 const cloudDesktop=!!desktopMode && location.origin==='https://deskpal-mobile-preview.onrender.com';
 const mobile=location.pathname==='/mobile';
+const hostedPhone=mobile&&location.hostname==='deskpal-mobile-preview.onrender.com';
+function apiFetch(path,options){return fetch(hostedPhone?path.replace('/api/','/phone-api/'):path,options);}
+if(hostedPhone){
+  $('phone-form').onsubmit=async e=>{
+    e.preventDefault();
+    const field=e.target.querySelector('input');
+    try{
+      const auth=btoa(Array.from(new TextEncoder().encode('owner:'+field.value),b=>String.fromCharCode(b)).join(''));
+      const res=await fetch('/phone-login',{method:'POST',headers:{Authorization:'Basic '+auth}});
+      if(!res.ok)throw Error(res.status===401?'密码不对，请再试一次':'登录失败，请重试');
+      field.value='';location.reload();
+    }catch(err){$('login-msg').textContent=err.message;}
+  };
+}
 if(mobile){
   document.body.classList.add('mobile');
   $('avatar').removeAttribute('tabindex');
@@ -140,7 +156,7 @@ async function loadOlder(){
   if(!hasOlder||loadingOlder||sending||!oldestId)return;
   loadingOlder=true;$('older').classList.add('hidden');
   try{
-    const res=await fetch('/api/history?before='+oldestId,{cache:'no-store',signal:AbortSignal.timeout(10000)});
+    const res=await apiFetch('/api/history?before='+oldestId,{cache:'no-store',signal:AbortSignal.timeout(10000)});
     if(!res.ok)throw new Error();
     const data=await res.json();
     const list=$('history');
@@ -243,7 +259,8 @@ async function pullState(){
  if(isFile||(!isLocalServer&&!cloudDesktop&&!(mobile&&location.protocol==='https:'))){serverConnected=false;chatReady=false;thoughtReady=false;simulated=false;
    offlineTick();if(!sending)setStatus(connectionStatus());showTime();return;}
  try{
-   const res=await fetch('/api/state',{signal:AbortSignal.timeout(5000),cache:'no-store'});
+   const res=await apiFetch('/api/state',{signal:AbortSignal.timeout(5000),cache:'no-store'});
+   if(hostedPhone&&res.status===401){if(!$('phone-login').open)$('phone-login').showModal();return;}
    if(!res.ok)throw new Error('HTTP '+res.status);
    const data=await res.json();
    state=data.state;serverConnected=true;
@@ -308,7 +325,7 @@ async function submit(ev){
  sending=true;$('send').disabled=true;
  const outgoing=add('user',msg);setStatus('小栗正在想…');
  try{
-   const res=await fetch('/api/chat',{
+   const res=await apiFetch('/api/chat',{
        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg}),
        signal:AbortSignal.timeout(52000)});
    const data=await res.json();if(!res.ok)throw new Error(data.error||'云端模型连接失败');
@@ -326,7 +343,7 @@ async function submit(ev){
  }finally{sending=false;$('send').disabled=false;if(chatOpen&&!mobile)$('message').focus();}
 }
 $('form').addEventListener('submit',submit);$('avatar').addEventListener('click',()=>chatOpen?hideChat():showChat());$('avatar').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();chatOpen?hideChat():showChat();}});$('close').addEventListener('click',hideChat);document.addEventListener('keydown',e=>{if(e.key==='Escape')hideChat()});
-async function think(){if(backgroundLife||desktopChat||!serverConnected||!thoughtReady||thinkBusy||NOW().getHours()<8||NOW().getHours()>=23||Date.now()<Number(state.next_thought||0)*1000)return;thinkBusy=true;try{const res=await fetch('/api/think',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(32000)});const data=await res.json();if(res.ok&&data.state)state=data.state;if(res.ok&&data.reply){loadedHistory=false;await pullState();if(!chatOpen)speak(data.reply,data.source==='mock'?'模拟分享 · 非真实AI':'小栗想和你说');}}catch{}finally{thinkBusy=false;}}
+async function think(){if(backgroundLife||desktopChat||!serverConnected||!thoughtReady||thinkBusy||NOW().getHours()<8||NOW().getHours()>=23||Date.now()<Number(state.next_thought||0)*1000)return;thinkBusy=true;try{const res=await apiFetch('/api/think',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(32000)});const data=await res.json();if(res.ok&&data.state)state=data.state;if(res.ok&&data.reply){loadedHistory=false;await pullState();if(!chatOpen)speak(data.reply,data.source==='mock'?'模拟分享 · 非真实AI':'小栗想和你说');}}catch{}finally{thinkBusy=false;}}
 function tick(){pullState().then(()=>{if(serverConnected)think();else if(Date.now()>=demo.next_speak){speak(rand(['刚刚发现一家店的招牌设计得挺有意思。','今天有点想学一道新菜。','本来打算读书，结果看了半天窗外。']));demo.next_speak=Date.now()+3600000+Math.random()*7200000;save();}});}
 // 128×128 native grid. Sleep renders the SAME standing girl sprite rotated a true 90°; no rescaling.
 // v5.2 preserves the approved rotated sleep and the existing activity animations.
@@ -565,7 +582,7 @@ if(mobile && location.protocol==='https:'){
     })]);}finally{clearTimeout(timer);}
   }
   async function saveSubscription(sub){
-    const res=await bounded(fetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)}),'保存订阅');
+    const res=await bounded(apiFetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)}),'保存订阅');
     if(!res.ok)throw Error('保存订阅 HTTP '+res.status);
     subscribedEndpoint=sub.endpoint;enabled=true;button.textContent='测试锁屏通知';
   }
@@ -575,7 +592,7 @@ if(mobile && location.protocol==='https:'){
       await bounded(navigator.serviceWorker.register('/sw.js'),'注册通知服务');
       const reg=await bounded(navigator.serviceWorker.ready,'启动通知服务');
       if(!reg.pushManager)throw Error('当前环境没有推送接口');
-      const res=await bounded(fetch('/api/push-key',{cache:'no-store'}),'获取推送配置');
+      const res=await bounded(apiFetch('/api/push-key',{cache:'no-store'}),'获取推送配置');
       if(!res.ok)throw Error('推送配置 HTTP '+res.status);
       const {key}=await res.json();
       if(!key)throw Error('服务端缺少推送配置');
@@ -594,7 +611,7 @@ if(mobile && location.protocol==='https:'){
     if(enabled){
       busy=true;
       try{
-        const res=await bounded(fetch('/api/push-test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({endpoint:subscribedEndpoint})}),'安排测试');
+        const res=await bounded(apiFetch('/api/push-test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({endpoint:subscribedEndpoint})}),'安排测试');
         const result=await res.json();
         if(!res.ok)throw Error(result.error||'测试不可用');
         window.alert('现在可以锁屏，服务器将在 20 秒后发送测试通知。');
