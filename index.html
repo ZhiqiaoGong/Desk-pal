@@ -51,7 +51,14 @@ body.mobile .corner{--stage:clamp(78px,19dvh,148px);inset:0;width:100%;height:10
 body.mobile .avatar{width:var(--stage);height:var(--stage);top:0;bottom:auto;left:50%;right:auto;transform:translateX(-50%);pointer-events:none}
 body.mobile .ground{display:none}
 body.mobile .chat{position:absolute;inset:var(--stage) 0 0;width:100%;height:auto;max-height:none;display:flex;flex-direction:column;padding-bottom:max(12px,env(safe-area-inset-bottom))}
-body.mobile .history{flex:1;min-height:0}
+body.mobile .history{flex:1;min-height:0;padding:8px 2px}
+body.mobile .corner{background:linear-gradient(155deg,#fbf5ed,#eee6f3 60%,#e7e1ef)}
+body.mobile .chat{border-radius:24px 24px 0 0;border:0;box-shadow:0 -3px 18px #55435d12;padding-inline:16px}
+body.mobile .chat-head{font-size:16px;min-height:44px;border-bottom:1px solid #efe8f0;padding:0 0 8px}
+body.mobile .chat-head #push-toggle{width:auto;height:auto;min-height:40px;max-width:53vw;padding:6px 12px;font:500 13px/1.35 -apple-system,sans-serif;color:#655174;background:#f2edf6;border-radius:14px}
+#push-toggle{display:none}body.mobile #push-toggle{display:block}
+body.mobile .entry textarea{font-size:16px;line-height:22px}
+body.mobile .line{font-size:15px;line-height:1.55}
 body.mobile .note,body.mobile #close,body.mobile #chat-size{display:none}
 </style>
 </head>
@@ -61,7 +68,7 @@ body.mobile .note,body.mobile #close,body.mobile #chat-size{display:none}
  <div class="ground"></div>
  <div class="bubble hidden" id="bubble" role="status"><div class="tiny" id="bubble-label">小栗的碎碎念</div><div id="bubble-text"></div></div>
  <div class="chat hidden" id="chat">
-  <div class="chat-head"><span>和小栗说说话</span><div class="chat-actions"><button id="chat-size" type="button" aria-label="放大聊天窗口" title="放大聊天窗口" aria-pressed="false">⤢</button><button id="close" type="button" aria-label="关闭聊天">×</button></div></div>
+  <div class="chat-head"><span>和小栗说说话</span><div class="chat-actions"><button type="button" id="push-toggle" disabled>开启通知</button><button id="chat-size" type="button" aria-label="放大聊天窗口" title="放大聊天窗口" aria-pressed="false">⤢</button><button id="close" type="button" aria-label="关闭聊天">×</button></div></div>
   <div class="history-tools"><button id="older" type="button" class="hidden">加载失败，点击重试</button><button id="latest" type="button" class="hidden">回到最新消息 ↓</button></div>
   <div class="history" id="history" aria-live="polite"></div>
   <form class="entry" id="form"><textarea id="message" aria-label="给小栗发消息" autocomplete="off" maxlength="600" rows="1" placeholder="说点什么…"></textarea><button id="send" type="submit">发送</button></form>
@@ -163,7 +170,7 @@ $('history').addEventListener('scroll',()=>{
 $('latest').addEventListener('click',()=>{
   $('history').scrollTop=$('history').scrollHeight;$('latest').classList.add('hidden');
 });
-function showChat(){if(desktopPet){nativeMessage({action:'openChat'});return;}if(chatOpen)return;chatOpen=true;$('bubble').classList.add('hidden');$('chat').classList.remove('hidden');renderHistory();if(!history.length)add('assistant','你来啦。我刚才在'+(ACT[state.activity]||'发呆')+'。');$('message').focus();}
+function showChat(){if(desktopPet){nativeMessage({action:'openChat'});return;}if(chatOpen)return;chatOpen=true;$('bubble').classList.add('hidden');$('chat').classList.remove('hidden');renderHistory();if(!history.length)add('assistant','你来啦。我刚才在'+(ACT[state.activity]||'发呆')+'。');if(!mobile)$('message').focus();}
 function hideChat(){if(desktopChat){nativeMessage({action:'closeChat'});return;}chatOpen=false;$('chat').classList.add('hidden');}
 let pendingChatScroll=null;
 function restoreChatScroll(){
@@ -315,7 +322,7 @@ async function submit(ev){
    // An unsuccessful request is not stored as a successful conversation turn.
    $('message').value=msg;resizeMessage();
    setStatus('发送失败 · 未用预设回复冒充 AI');
- }finally{sending=false;$('send').disabled=false;if(chatOpen)$('message').focus();}
+ }finally{sending=false;$('send').disabled=false;if(chatOpen&&!mobile)$('message').focus();}
 }
 $('form').addEventListener('submit',submit);$('avatar').addEventListener('click',()=>chatOpen?hideChat():showChat());$('avatar').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();chatOpen?hideChat():showChat();}});$('close').addEventListener('click',hideChat);document.addEventListener('keydown',e=>{if(e.key==='Escape')hideChat()});
 async function think(){if(backgroundLife||desktopChat||!serverConnected||!thoughtReady||thinkBusy||NOW().getHours()<8||NOW().getHours()>=23||Date.now()<Number(state.next_thought||0)*1000)return;thinkBusy=true;try{const res=await fetch('/api/think',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(32000)});const data=await res.json();if(res.ok&&data.state)state=data.state;if(res.ok&&data.reply){loadedHistory=false;await pullState();if(!chatOpen)speak(data.reply,data.source==='mock'?'模拟分享 · 非真实AI':'小栗想和你说');}}catch{}finally{thinkBusy=false;}}
@@ -542,9 +549,7 @@ if(desktopMode){
 start();
 if(desktopChat||mobile)showChat();
 if(mobile && location.protocol==='https:'){
-  const button=document.createElement('button');
-  button.textContent='开启通知';
-  $('chat-size').parentElement.appendChild(button);
+  const button=$('push-toggle');
   const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;
   if(!standalone){
     button.textContent='从主屏幕打开以开启通知';button.disabled=true;
@@ -557,12 +562,16 @@ if(mobile && location.protocol==='https:'){
       const {key}=await res.json();
       if(!key||!reg.pushManager)throw Error('推送未就绪');
       const bytes=Uint8Array.from(atob(key.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+      const existing=await reg.pushManager.getSubscription();
+      if(existing){
+        const saved=await fetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(existing)});
+        if(saved.ok){button.textContent='通知已开启';return;}
+      }
       button.disabled=false;
       button.onclick=async()=>{
         try{
-          const permission=await Notification.requestPermission();
-          if(permission!=='granted')throw Error('请在 iPhone 设置中允许通知');
-          const sub=await reg.pushManager.getSubscription()||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
+          if(Notification.permission==='denied')throw Error('请在 iPhone 设置中允许通知');
+          const sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:bytes});
           const response=await fetch('/api/subscribe',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sub)});
           if(!response.ok)throw Error('HTTP '+response.status);
           button.textContent='通知已开启';button.disabled=true;
