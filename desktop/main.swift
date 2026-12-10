@@ -105,6 +105,21 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         if let data = try? JSONSerialization.data(withJSONObject: preferences), let json = String(data: data, encoding: .utf8) {
             config.userContentController.addUserScript(WKUserScript(source: "window.petPreferences=\(json)", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        let keyboardFocus = """
+        if (location.hash === '#desktop-pet') {
+            const root = document.documentElement;
+            const style = document.createElement('style');
+            style.textContent = 'html:not(.pet-keyboard-focus) .avatar:focus-visible { outline: none }';
+            document.head.appendChild(style);
+            document.addEventListener('keydown', e => {
+                if (e.key === 'Tab') root.classList.add('pet-keyboard-focus');
+            }, true);
+            const clear = () => root.classList.remove('pet-keyboard-focus');
+            document.addEventListener('pointerdown', clear, true);
+            window.addEventListener('blur', clear);
+        }
+        """
+        config.userContentController.addUserScript(WKUserScript(source: keyboardFocus, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
         view.setValue(false, forKey: "drawsBackground")
