@@ -1,5 +1,14 @@
 self.addEventListener('push', event => {
-  event.waitUntil(self.registration.showNotification('小栗', {body:event.data?.text()==='test'?'锁屏通知测试成功':'给你发了一条消息',tag:'deskpal-chat'}));
+  const payload = event.data?.text();
+  let body = '给你发了一条消息';
+  if (payload === 'test') body = '锁屏通知测试成功';
+  else if (payload?.startsWith('{')) {
+    try {
+      const {preview} = JSON.parse(payload);
+      if (typeof preview === 'string' && preview.trim()) body = preview;
+    } catch { /* Older or incomplete payloads still announce the message. */ }
+  }
+  event.waitUntil(self.registration.showNotification('小栗', {body, tag:'deskpal-chat'}));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();

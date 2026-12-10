@@ -890,7 +890,7 @@ def main():
                     result=advance_life()
                     if result.get('reply') and os.getenv('PAL_VAPID_PRIVATE'):
                         from mobile.push import notify
-                        with connect() as c:notify(c)
+                        with connect() as c:notify(c,message=result['reply'])
                 except AIError as exc:
                     with LOCK, connect() as c:
                         state = get_state(c)
