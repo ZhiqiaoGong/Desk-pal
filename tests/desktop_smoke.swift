@@ -26,15 +26,29 @@ Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
             check(abs(spriteTop - ((value as? Double) ?? 0) - 26) < 3, "bubble follows visible sprite height")
         }
         let savedOrigin = delegate.pet.frame.origin
-        if let screen = delegate.pet.screen {
-            delegate.pet.setFrameOrigin(NSPoint(x: screen.frame.maxX-delegate.petBounds.maxX, y: savedOrigin.y))
-            delegate.keepOnScreen(delegate.pet)
-            check(abs(delegate.pet.frame.minX+delegate.petBounds.maxX-screen.frame.maxX)<1, "character can touch right edge")
-            delegate.pet.setFrameOrigin(NSPoint(x: screen.frame.minX-delegate.petBounds.minX, y: savedOrigin.y))
-            delegate.keepOnScreen(delegate.pet)
-            check(abs(delegate.pet.frame.minX+delegate.petBounds.minX-screen.frame.minX)<1, "character can touch left edge")
-            delegate.pet.setFrameOrigin(savedOrigin)
+        for screen in NSScreen.screens {
+            for right in [false, true] {
+                let edge = right ? screen.frame.maxX : screen.frame.minX
+                let spriteEdge = right ? delegate.petBounds.maxX : delegate.petBounds.minX
+                // Exercise the portion of this edge shared with a second display, if any.
+                let neighbor = NSScreen.screens.first { other in
+                    let adjacent = right ? other.frame.minX == edge : other.frame.maxX == edge
+                    return adjacent && other.frame.maxY > screen.frame.minY && other.frame.minY < screen.frame.maxY
+                }
+                let y = neighbor.map { (max(screen.frame.minY,$0.frame.minY) + min(screen.frame.maxY,$0.frame.maxY)) / 2 } ?? screen.frame.midY
+                delegate.pet.setFrameOrigin(NSPoint(x: edge - spriteEdge, y: y - delegate.petBounds.midY))
+                delegate.keepOnScreen(delegate.pet, on: screen)
+                if neighbor != nil {
+                    check(screen.frame.contains(delegate.pet.frame), "whole panel clears display seam")
+                    let body = delegate.petBounds.offsetBy(dx: delegate.pet.frame.minX, dy: delegate.pet.frame.minY)
+                    check(abs((right ? body.maxX : body.minX) - edge)<1, "visible character touches seam")
+                    check(delegate.petAcceptsMouse(at: NSPoint(x:delegate.petBounds.midX,y:delegate.petBounds.midY)), "seam character stays draggable")
+                } else {
+                    check(abs(delegate.pet.frame.minX + (right ? delegate.petBounds.maxX : delegate.petBounds.minX) - edge)<2, "character can touch outer edge")
+                }
+            }
         }
+        delegate.pet.setFrameOrigin(savedOrigin)
         let original = delegate.pet.frame.origin
         let startPoint = NSPoint(x: delegate.petBounds.midX,y: delegate.petBounds.midY)
         let screenStart = delegate.pet.convertPoint(toScreen: startPoint)

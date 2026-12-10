@@ -20,6 +20,8 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     var output: Pipe?
     let cloudURL = URL(string: "https://deskpal-mobile-preview.onrender.com")!
     var cloudMode = false
+    var chatPageURL: URL?
+    var requestedCloudLogin = false
     var previewCredential: URLCredential?
     var baseURL: URL?
     var statusItem: NSStatusItem!
@@ -36,13 +38,15 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     var dragOrigin = NSPoint.zero
     var didDrag = false
     var chatFollowsPet = true
+    var spriteOffset = NSPoint.zero
     var resizeFoot: NSPoint?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         UserDefaults.standard.register(defaults: ["pinPet": true])
         makeMenu()
         makeWindows()
-        startServer()
+        cloudMode = UserDefaults.standard.bool(forKey: "useCloud")
+        if cloudMode { loadCompanion() } else { startServer() }
     }
 
     func makeMenu() {
@@ -85,7 +89,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         }
         sizes.submenu = sizeMenu
         status.addItem(sizes)
-        let sync = NSMenuItem(title: "手机同步测试", action: #selector(toggleSync), keyEquivalent: "")
+        let sync = NSMenuItem(title: "连接设置…", action: #selector(connectionSettings), keyEquivalent: "")
         sync.target = self
         status.addItem(sync)
         status.addItem(.separator())
@@ -201,7 +205,9 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         if event.type == .leftMouseUp {
             draggingWindow = nil
             if didDrag {
-                keepOnScreen(window)
+                let drop = window.convertPoint(toScreen: event.locationInWindow)
+                let target = window === pet ? NSScreen.screens.first { $0.frame.contains(drop) } : nil
+                keepOnScreen(window, on: target)
                 window.saveFrame(usingName: window === pet ? "XiaoliPet" : "XiaoliChat")
                 if window === pet && chat.isVisible && chatFollowsPet { placeChatBesidePet() }
             } else if window === pet { showChat() }
@@ -234,11 +240,11 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         bubbleBounds = rectangle(body["bubble"]) ?? .zero
     }
 
-    func keepOnScreen(_ window: NSWindow) {
+    func keepOnScreen(_ window: NSWindow, on preferredScreen: NSScreen? = nil) {
         // Clamp the visible character, not its larger transparent hosting window.
         let bounds = window === pet && hasPetGeometry ? petBounds : window.contentView?.bounds ?? NSRect(origin: .zero, size: window.frame.size)
         let visibleCharacter = bounds.offsetBy(dx: window.frame.minX, dy: window.frame.minY)
-        let screen = NSScreen.screens.max { a, b in
+        let screen = preferredScreen ?? NSScreen.screens.max { a, b in
             let first = a.frame.intersection(visibleCharacter)
             let second = b.frame.intersection(visibleCharacter)
             return (first.isNull ? 0 : first.width * first.height) < (second.isNull ? 0 : second.width * second.height)
@@ -249,6 +255,23 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
             var origin = window.frame.origin
             origin.x = max(area.minX - bounds.minX, min(origin.x, area.maxX - bounds.maxX))
             origin.y = max(area.minY - bounds.minY, min(origin.y, area.maxY - bounds.maxY))
+            // Start with the normal web layout, keeping the sprite's desktop position.
+            origin.x += spriteOffset.x
+            origin.y += spriteOffset.y
+            let desired = origin
+            let candidate = NSRect(origin: desired, size: window.frame.size)
+            if NSScreen.screens.contains(where: { $0 != screen && $0.frame.intersects(candidate) }) {
+                origin.x = max(area.minX, min(origin.x, area.maxX - candidate.width))
+                origin.y = max(area.minY, min(origin.y, area.maxY - candidate.height))
+            }
+            let offset = NSPoint(x: desired.x - origin.x, y: desired.y - origin.y)
+            if offset != spriteOffset {
+                let dx = offset.x - spriteOffset.x
+                let dy = offset.y - spriteOffset.y
+                petBounds = petBounds.offsetBy(dx: dx, dy: dy)
+                spriteOffset = offset
+                petView.evaluateJavaScript("for (const el of document.querySelectorAll('.avatar,.ground')) el.style.transform='translate(\(offset.x)px,\(-offset.y)px)'")
+            }
             window.setFrameOrigin(origin)
         } else {
             var frame = window.frame
@@ -337,34 +360,70 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
               let url = URL(string: outputText[range].trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
         started = true
         baseURL = url
-        loadCompanion()
+        if !cloudMode { loadCompanion() }
     }
 
     func loadCompanion() {
         guard let url = cloudMode ? cloudURL : baseURL else { return }
         let path = cloudMode ? "/desktop" : "/"
+        requestedCloudLogin = false
         hasPetGeometry = false
+        spriteOffset = .zero
+        chatView.stopLoading()
+        chatPageURL = URL(string: url.absoluteString + path + "#desktop-chat")
         petView.load(URLRequest(url: URL(string: url.absoluteString + path + "#desktop-pet")!))
-        chatView.load(URLRequest(url: URL(string: url.absoluteString + path + "#desktop-chat")!))
     }
 
-    @objc func toggleSync(_ item: NSMenuItem) {
-        guard started else { return }
-        if !cloudMode {
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView === petView, trusted(webView.url), let url = chatPageURL {
+            chatView.load(URLRequest(url: url))
+        } else if webView === chatView, chat.isVisible {
+            chatView.evaluateJavaScript("window.desktopActivate?.()")
+        }
+
+    }
+
+    @objc func connectionSettings() {
+        let settings = NSAlert()
+        settings.messageText = "连接设置"
+        settings.informativeText = cloudMode
+            ? "当前使用：云端 · 与 iPhone 同步。切换到本机后，会打开这台 Mac 自己的聊天和记忆。"
+            : "当前使用：本机 · 独立记录。切换到云端后，会打开与 iPhone 共用的聊天和记忆。"
+        settings.addButton(withTitle: "完成")
+        settings.addButton(withTitle: cloudMode ? "切换到本机" : "连接云端")
+        if cloudMode { settings.addButton(withTitle: "重新登录云端") }
+        NSApp.activate(ignoringOtherApps: true)
+        let choice = settings.runModal()
+        guard choice != .alertFirstButtonReturn else { return }
+        if cloudMode && choice == .alertSecondButtonReturn {
+            if baseURL == nil && process == nil && (try? readKey()) == nil { return }
+            cloudMode = false
+            UserDefaults.standard.set(false, forKey: "useCloud")
+            if baseURL != nil { loadCompanion() } else if process == nil { startServer() }
+        } else if promptCloudLogin() {
+            cloudMode = true
+            UserDefaults.standard.set(true, forKey: "useCloud")
+            loadCompanion()
+        }
+    }
+
+    func promptCloudLogin() -> Bool {
             let alert = NSAlert()
-            alert.messageText = "连接手机测试账号"
-            alert.informativeText = "输入 iPhone 上 owner 账号使用的测试密码。"
+            alert.messageText = "登录小栗云端"
+            alert.informativeText = "输入 iPhone 上 owner 账号使用的密码。登录凭据会存入 macOS 钥匙串。"
             let field = NSSecureTextField(frame: NSRect(x: 0,y: 0,width: 280,height: 26))
             alert.accessoryView = field
-            alert.window.initialFirstResponder = field
             alert.addButton(withTitle: "连接")
             alert.addButton(withTitle: "取消")
-            guard alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty else { return }
-            previewCredential = URLCredential(user: "owner", password: field.stringValue, persistence: .none)
-        } else { previewCredential = nil }
-        cloudMode.toggle()
-        item.state = cloudMode ? .on : .off
-        loadCompanion()
+            alert.layout()
+            let window = alert.window
+            window.initialFirstResponder = field
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(field)
+            guard alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty else { return false }
+            previewCredential = URLCredential(user: "owner", password: field.stringValue, persistence: .permanent)
+            return true
     }
 
     func trusted(_ url: URL?) -> Bool {
@@ -376,17 +435,30 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
                  completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
         if space.authenticationMethod == NSURLAuthenticationMethodHTTPBasic {
-            if cloudMode, space.protocol == "https", space.host == cloudURL.host, space.port == 443,
-               challenge.previousFailureCount == 0, let credential = previewCredential {
-                completionHandler(.useCredential, credential)
-            } else {
+            guard cloudMode, space.protocol == "https", space.host == cloudURL.host, space.port == 443 else {
                 completionHandler(.cancelAuthenticationChallenge, nil)
-                if cloudMode && webView === chatView {
-                    let alert = NSAlert()
-                    alert.messageText = "手机测试账号登录失败"
-                    alert.informativeText = "请关闭菜单里的手机同步测试，再重新输入密码。"
-                    alert.runModal()
+                return
+            }
+            if challenge.previousFailureCount == 0 {
+                if previewCredential == nil {
+                    previewCredential = URLCredentialStorage.shared.credentials(for: space)?["owner"]
                 }
+                if previewCredential == nil && !requestedCloudLogin {
+                    requestedCloudLogin = true
+                    _ = promptCloudLogin()
+                }
+                if let credential = previewCredential {
+                    URLCredentialStorage.shared.set(credential, for: space)
+                    completionHandler(.useCredential, credential)
+                    return
+                }
+            }
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            if webView === petView {
+                let alert = NSAlert()
+                alert.messageText = "云端尚未连接"
+                alert.informativeText = "可在「连接设置…」里重新登录或选择本机记录。"
+                alert.runModal()
             }
         } else { completionHandler(.performDefaultHandling,nil) }
     }
@@ -405,7 +477,12 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     @objc func hidePet() { pet.orderOut(nil) }
 
     @objc func showPet() {
-        if hasPetGeometry { keepOnScreen(pet) }
+        if hasPetGeometry {
+            let target = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
+            keepOnScreen(pet, on: target)
+            pet.saveFrame(usingName: "XiaoliPet")
+            if chat.isVisible && chatFollowsPet { placeChatBesidePet() }
+        }
         pet.orderFrontRegardless()
     }
     func placeChatBesidePet() {
@@ -431,7 +508,11 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         if !chat.isVisible { chatFollowsPet = true; placeChatBesidePet() }
         keepOnScreen(chat)
         chat.makeKeyAndOrderFront(nil)
-        chatView.evaluateJavaScript("window.desktopActivate?.()")
+        chatView.evaluateJavaScript("typeof window.desktopActivate === 'function' && (window.desktopActivate(), true)") { [weak self] ready, _ in
+            guard let self, ready as? Bool != true, !self.chatView.isLoading,
+                  !self.petView.isLoading, let url = self.chatPageURL else { return }
+            self.chatView.load(URLRequest(url: url))
+        }
         petView.evaluateJavaScript("window.desktopChatVisible=true;document.getElementById('bubble')?.classList.add('hidden')")
     }
     @objc func changePetSize(_ item: NSMenuItem) {
