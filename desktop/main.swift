@@ -23,6 +23,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     var previewCredential: URLCredential?
     var baseURL: URL?
     var statusItem: NSStatusItem!
+    let lifeItem = NSMenuItem(title: "暂停自主生活", action: nil, keyEquivalent: "")
     var quitting = false
     var started = false
     var outputText = ""
@@ -70,6 +71,8 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
             if action == #selector(togglePin) { item.state = UserDefaults.standard.bool(forKey: "pinPet") ? .on : .off }
             status.addItem(item)
         }
+        lifeItem.target = self
+        status.addItem(lifeItem)
         let sizes = NSMenuItem(title: "角色大小", action: nil, keyEquivalent: "")
         let sizeMenu = NSMenu()
         let selected = UserDefaults.standard.integer(forKey: "petSize")
@@ -439,6 +442,9 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         petView.evaluateJavaScript("window.desktopSetSize?.(\(item.tag))")
     }
 
+    @objc func toggleLife() {
+        petView.evaluateJavaScript("window.desktopSetLifePaused?.(\(lifeItem.tag == 0))")
+    }
     @objc func togglePin(_ item: NSMenuItem) {
         item.state = item.state == .on ? .off : .on
         let pinned = item.state == .on
@@ -471,6 +477,16 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         guard message.frameInfo.isMainFrame, trusted(message.frameInfo.request.url),
               let body = message.body as? [String: Any], let action = body["action"] as? String else { return }
         switch action {
+        case "lifeSetting":
+            guard message.webView === petView else { return }
+            let paused = body["paused"] as? Bool
+            lifeItem.action = paused == nil ? nil : #selector(toggleLife)
+            lifeItem.tag = paused == true ? 1 : 0
+            lifeItem.title = paused == true ? "恢复自主生活" : "暂停自主生活"
+        case "lifeError":
+            let alert = NSAlert()
+            alert.messageText = "生活设置更新失败，请检查连接后重试。"
+            alert.runModal()
         case "saveOpening":
             if message.webView === petView, let value = body["value"] as? [String: Any] {
                 UserDefaults.standard.set(value, forKey: "opening")

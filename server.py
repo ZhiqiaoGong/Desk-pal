@@ -192,7 +192,7 @@ def initial_state():
     return dict(date=date.today().isoformat(),interest=(interest:=random.choice(INTERESTS)),goal_step=0,
                 goal=INTEREST_GOALS[interest],mood=.62,energy=.72,activity='rest',signal=False,
                 plot_step=0,plot_updated=date.today().isoformat(),last_event=now,
-                last_event_text='',next_thought=now+random.randint(65,150)*60,
+                last_event_text='',life_paused=False,life_revision=0,next_thought=now+random.randint(65,150)*60,
                 next_speak=now+random.randint(60,180)*60,quiet_until=0,
                 think_date=date.today().isoformat(),think_count=0,
                 emotion='curious',emotion_until=now+20*60,
@@ -301,6 +301,7 @@ def flexible_activity(s,now):
 
 def refresh(c):
     s=get_state(c);t=datetime.now();today=t.date().isoformat();now=int(time.time())
+    if s['life_paused']:return s
     if s['date']!=today:
         try:passed=max(1,min(31,(t.date()-date.fromisoformat(s['date'])).days))
         except (TypeError,ValueError):passed=1
@@ -625,7 +626,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header('Cache-Control','no-store')
             self.end_headers()
             return
-        if self.path not in ('/api/chat','/api/think','/api/subscribe','/api/push-test'):return self.send_json({'error':'not found'},404)
+        if self.path not in ('/api/chat','/api/think','/api/life-pause','/api/subscribe','/api/push-test'):return self.send_json({'error':'not found'},404)
         if not self.headers.get('Content-Type','').startswith('application/json'):
             return self.send_json({'error':'需要 JSON 请求'},415)
         try:
@@ -635,6 +636,20 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload,dict):return self.send_json({'error':'请求内容无效'},400)
         except (ValueError,TypeError,json.JSONDecodeError):return self.send_json({'error':'无效 JSON'},400)
         try:
+            if self.path=='/api/life-pause':
+                paused=payload.get('paused')
+                if type(paused) is not bool:return self.send_json({'error':'需要明确的暂停状态'},400)
+                with LOCK,connect() as c:
+                    s=get_state(c)
+                    if s['life_paused']!=paused:
+                        s['life_paused']=paused
+                        s['life_revision']+=1
+                        if not paused:
+                            now=int(time.time())
+                            s.update(date=date.today().isoformat(),last_event=now,
+                                     next_thought=now+random.randint(110,190)*60)
+                        put_state(c,s)
+                return self.send_json({'paused':paused})
             if self.path=='/api/push-test':
                 if not mock_enabled() or not os.getenv('PAL_PUBLIC_ORIGIN'):return self.send_json({},404)
                 endpoint=payload.get('endpoint')
@@ -724,6 +739,8 @@ def advance_life():
         now=int(time.time())
         with LOCK,connect() as c:
             s=refresh(c)
+            revision=s['life_revision']
+            if s['life_paused']:return {'skipped':True,'reason':'paused'}
             if now<s['quiet_until'] or not 8<=datetime.now().hour<23:
                 return ({'skipped':True,'reason':'quiet'})
             if now<int(s['next_thought']):return ({'skipped':True,'reason':'not_time'})
@@ -796,6 +813,7 @@ def advance_life():
         memory=str(data.get('memory') or '').strip()[:240]
         with LOCK,connect() as c:
             s=refresh(c)
+            if s['life_revision']!=revision:return {'skipped':True,'reason':'pause_changed'}
             # Make a choice only for free time. Work, meals and sleep keep their frame.
             s['planned_activity']=action
             s['plan_until']=int(time.time())+duration*60

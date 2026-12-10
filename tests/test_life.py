@@ -129,6 +129,16 @@ with tempfile.TemporaryDirectory() as td:
                 with pal.connect() as c:
                     assert c.execute("SELECT count(*) FROM memories WHERE text LIKE ?",('%'+learned+'%',)).fetchone()[0]==1
                 print('PASS repeated practice, independent share, grounded completion, idle and restart')
+            assert req(base,'/api/life-pause',{'paused':True})['paused']
+            with patch.object(pal,'request_ai') as model:
+                assert req(base,'/api/think',{})['reason']=='paused'
+                assert req(base,'/api/state')['state']['life_paused']
+                model.assert_not_called()
+            assert req(base,'/api/chat',{'message':'你好'})['reply']
+            req(base,'/api/life-pause',{'paused':False})
+            resumed=req(base,'/api/state')['state']
+            assert not resumed['life_paused'] and resumed['next_thought']>pal.time.time()
+            print('PASS pause survives polling, skips AI, allows chat, resumes from now')
         finally:
             server.shutdown();server.server_close()
     os.environ.pop('PAL_MOCK_AI',None)
