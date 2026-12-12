@@ -27,6 +27,17 @@ Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
         }
         let savedOrigin = delegate.pet.frame.origin
         for screen in NSScreen.screens {
+            let high = NSPoint(x: screen.frame.midX, y: screen.visibleFrame.maxY)
+            delegate.keepOnScreen(delegate.pet, on: screen, proposed: high)
+            let antenna = delegate.pet.frame.minY + delegate.petBounds.maxY
+            check(abs(antenna - screen.visibleFrame.maxY) < 2, "antenna can reach menu bar")
+            check(delegate.bubbleBelow, "speech below when close to menu bar")
+            let cardTop = delegate.bubbleTop ?? -1
+            delegate.petView.evaluateJavaScript("(()=>{const b=document.getElementById('bubble');b.classList.remove('hidden');b.style.animation='none';const r=b.getBoundingClientRect();b.classList.add('hidden');b.style.animation='';return [r.top,r.bottom,innerHeight]})()") { result, _ in
+                guard let edges = result as? [Double], edges.count == 3 else { check(false, "measure lower bubble");return }
+                check(abs(edges[0]-cardTop)<2 && edges[1]<=edges[2], "lower bubble fits below sprite")
+            }
+
             for right in [false, true] {
                 let edge = right ? screen.frame.maxX : screen.frame.minX
                 let spriteEdge = right ? delegate.petBounds.maxX : delegate.petBounds.minX

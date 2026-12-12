@@ -35,6 +35,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     var pointerTimer: Timer?
     var draggingWindow: NSWindow?
     var dragStart = NSPoint.zero
+    var dragSpriteOffset = NSPoint.zero
     var dragOrigin = NSPoint.zero
     var didDrag = false
     var chatFollowsPet = true
@@ -109,7 +110,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         if (location.hash === '#desktop-pet') {
             const root = document.documentElement;
             const style = document.createElement('style');
-            style.textContent = 'html:not(.pet-keyboard-focus) .avatar:focus-visible { outline: none }';
+            style.textContent = 'html:not(.pet-keyboard-focus) .avatar:focus-visible { outline: none } .pet-bubble-below .bubble { top:var(--pet-bubble-top);bottom:auto!important } .pet-bubble-below .bubble:after { top:-7px;bottom:auto;transform:rotate(225deg) }';
             document.head.appendChild(style);
             document.addEventListener('keydown', e => {
                 if (e.key === 'Tab') root.classList.add('pet-keyboard-focus');
@@ -200,6 +201,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
             guard onPet || onHeader else { return false }
             draggingWindow = window
             dragStart = window.convertPoint(toScreen: point)
+            dragSpriteOffset = spriteOffset
             dragOrigin = window.frame.origin
             didDrag = false
             return true
@@ -211,7 +213,14 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
             let dy = point.y - dragStart.y
             if hypot(dx, dy) >= 4 { didDrag = true }
             if didDrag {
-                window.setFrameOrigin(NSPoint(x: dragOrigin.x + dx, y: dragOrigin.y + dy))
+                var origin = NSPoint(x: dragOrigin.x + dx, y: dragOrigin.y + dy)
+                if window === pet, let target = NSScreen.screens.first(where: { $0.frame.contains(point) }) {
+                    origin.x += dragSpriteOffset.x - spriteOffset.x
+                    origin.y += dragSpriteOffset.y - spriteOffset.y
+                    keepOnScreen(window, on: target, proposed: origin)
+                } else {
+                    window.setFrameOrigin(origin)
+                }
                 if window === chat { chatFollowsPet = false }
                 if window === pet && chat.isVisible && chatFollowsPet { placeChatBesidePet() }
             }
@@ -252,10 +261,22 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
             if firstGeometry { keepOnScreen(pet) }
             if changedPose && chat.isVisible && chatFollowsPet { placeChatBesidePet() }
         }
+        if bubbleBelow { updateBubblePlacement(below: true) }
         bubbleBounds = rectangle(body["bubble"]) ?? .zero
     }
 
-    func keepOnScreen(_ window: NSWindow, on preferredScreen: NSScreen? = nil) {
+    var bubbleBelow = false
+    var bubbleTop: CGFloat?
+    func updateBubblePlacement(below: Bool) {
+        let top = below ? (petView.bounds.height - petBounds.minY + 18).rounded() : nil
+        guard below != bubbleBelow || top != bubbleTop else { return }
+        bubbleBelow = below
+        bubbleTop = top
+        let css = top.map { "\($0)px" } ?? ""
+        petView.evaluateJavaScript("document.documentElement.style.setProperty('--pet-bubble-top','\(css)');document.documentElement.classList.toggle('pet-bubble-below',\(below))")
+    }
+
+    func keepOnScreen(_ window: NSWindow, on preferredScreen: NSScreen? = nil, proposed: NSPoint? = nil) {
         // Clamp the visible character, not its larger transparent hosting window.
         let bounds = window === pet && hasPetGeometry ? petBounds : window.contentView?.bounds ?? NSRect(origin: .zero, size: window.frame.size)
         let visibleCharacter = bounds.offsetBy(dx: window.frame.minX, dy: window.frame.minY)
@@ -267,9 +288,9 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         guard let screen else { return }
         if window === pet && hasPetGeometry {
             let area = screen.frame
-            var origin = window.frame.origin
+            var origin = proposed ?? window.frame.origin
             origin.x = max(area.minX - bounds.minX, min(origin.x, area.maxX - bounds.maxX))
-            origin.y = max(area.minY - bounds.minY, min(origin.y, area.maxY - bounds.maxY))
+            origin.y = max(area.minY - bounds.minY, min(origin.y, screen.visibleFrame.maxY - bounds.maxY))
             // Start with the normal web layout, keeping the sprite's desktop position.
             origin.x += spriteOffset.x
             origin.y += spriteOffset.y
@@ -279,6 +300,12 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
                 origin.x = max(area.minX, min(origin.x, area.maxX - candidate.width))
                 origin.y = max(area.minY, min(origin.y, area.maxY - candidate.height))
             }
+            let spriteTop = desired.y + bounds.maxY - spriteOffset.y
+            let below = screen.visibleFrame.maxY - spriteTop < 156
+            if below {
+                // Reserve the transparent space below the feet for the speech card.
+                origin.y = max(area.minY, spriteTop - candidate.height)
+            }
             let offset = NSPoint(x: desired.x - origin.x, y: desired.y - origin.y)
             if offset != spriteOffset {
                 let dx = offset.x - spriteOffset.x
@@ -287,6 +314,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
                 spriteOffset = offset
                 petView.evaluateJavaScript("for (const el of document.querySelectorAll('.avatar,.ground')) el.style.transform='translate(\(offset.x)px,\(-offset.y)px)'")
             }
+            updateBubblePlacement(below: below)
             window.setFrameOrigin(origin)
         } else {
             var frame = window.frame
@@ -384,6 +412,8 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         requestedCloudLogin = false
         hasPetGeometry = false
         spriteOffset = .zero
+        bubbleBelow = false
+        bubbleTop = nil
         chatView.stopLoading()
         chatPageURL = URL(string: url.absoluteString + path + "#desktop-chat")
         petView.load(URLRequest(url: URL(string: url.absoluteString + path + "#desktop-pet")!))
