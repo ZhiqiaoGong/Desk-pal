@@ -7,10 +7,15 @@ Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
     attempts += 1
     if attempts > 40 { print("FAIL startup timeout"); delegate.process?.terminate(); exit(1) }
     guard delegate.started, delegate.hasPetGeometry, !testStarted else { return }
-    delegate.chatView.evaluateJavaScript("typeof window.desktopActivate === 'function'") { result, error in
+    delegate.petView.evaluateJavaScript("typeof window.desktopActivate === 'function'") { result, error in
         guard result as? Bool == true, !testStarted else { return }
         testStarted = true
         timer.invalidate()
+        check(delegate.chatView == nil, "no chat web view before first open")
+        delegate.hidePet()
+        check(delegate.pointerMonitors.isEmpty, "hidden pet releases pointer monitors")
+        delegate.showPet()
+        check(delegate.pointerMonitors.count == 2, "pointer monitors restored")
         check(!delegate.pet.isOpaque && !delegate.chat.isOpaque, "transparent windows")
         check(!delegate.pet.styleMask.contains(.titled) && !delegate.chat.styleMask.contains(.titled), "no system title bars")
         check(delegate.pet is NSPanel && delegate.pet.styleMask.contains(.nonactivatingPanel), "pet uses nonactivating panel")
@@ -78,7 +83,7 @@ Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { timer in
 
         delegate.petView.evaluateJavaScript("document.getElementById('avatar').click()") { _, error in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                check(delegate.chat.isVisible, "click pet opens chat")
+                check(delegate.chat.isVisible && delegate.chatView != nil, "click pet opens chat")
                 if let screen = delegate.pet.screen {
                     check(screen.visibleFrame.contains(delegate.chat.frame), "chat stays on pet screen")
                     let sprite = delegate.petBounds.offsetBy(dx: delegate.pet.frame.minX,dy: delegate.pet.frame.minY)

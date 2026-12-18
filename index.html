@@ -363,16 +363,20 @@ async function think(){if(state.life_paused||backgroundLife||desktopChat||!serve
 function tick(){pullState().then(()=>{if(serverConnected)think();else if(Date.now()>=demo.next_speak){speak(rand(['刚刚发现一家店的招牌设计得挺有意思。','今天有点想学一道新菜。','本来打算读书，结果看了半天窗外。']));demo.next_speak=Date.now()+3600000+Math.random()*7200000;save();}});}
 // 128×128 native grid. Sleep renders the SAME standing girl sprite rotated a true 90°; no rescaling.
 // v5.2 preserves the approved rotated sleep and the existing activity animations.
-let lastFrameTime=-Infinity, drawnActivity;
-function animate(ms){
- if(!document.hidden && ms-lastFrameTime>=1000/30-1){
-   lastFrameTime=ms;
-   draw(ms);
- }
- requestAnimationFrame(animate);
+let drawnActivity, previousPose, animationTimer, petHidden=false;
+function pageHidden(){return document.hidden||petHidden;}
+function animate(){
+ if(pageHidden()||desktopChat)return;
+ draw(performance.now());
+ const active=Date.now()<reactionUntil||state.signal||['walk','cook','work'].includes(drawnActivity);
+ const fps=active?24:drawnActivity==='sleep'?8:12;
+ animationTimer=setTimeout(animate,1000/fps);
+}
+function resumeAnimation(){
+ clearTimeout(animationTimer);
+ if(!desktopChat&&!pageHidden())animationTimer=setTimeout(animate,0);
 }
 function draw(ms){
- const c=ctx;c.clearRect(0,0,128,128);c.imageSmoothingEnabled=false;
  const demonstrating=Date.now()<demoUntil;
  let activity=demonstrating?demoAction:(state.activity||'rest');
  if(((chatOpen&&!mobile)||(desktopPet&&window.desktopChatVisible))&&!demonstrating&&activity==='sleep')activity='rest'; // She wakes to talk; persistent sleep schedule is unchanged.
@@ -385,11 +389,37 @@ function draw(ms){
  const rightFootLift=walking?Math.max(0,Math.round(-stepCycle*3)):0;
  const lift=cooking?Math.round((1+Math.sin(t*5))*3):0;
  const happy=['happy','proud'].includes(emotion)||mood>.77,sad=['sad','sleepy'].includes(emotion)||mood<.29;
+ const reacting=Date.now()<reactionUntil;
+ const rt=reacting?(Date.now()-reactionStarted)/1000:0;
+ const gx=reacting&&reactionGesture==='shake'?Math.round(Math.sin(rt*14)*2):reacting&&reactionGesture==='tilt'?1:0;
+ const gy=reacting&&reactionGesture==='nod'?Math.round(Math.sin(rt*9)):reacting&&reactionGesture==='bounce'?-Math.round(Math.abs(Math.sin(rt*8))*2):0;
+ const arm=walking?Math.round(stepCycle*2):working?Math.round(Math.sin(t*12)*1):0;
+ const blink=Math.sin(t*1.8)>.992;
+ const glance=reacting&&reactionGesture==='look_up'?-1:0;
+ const signal=!!state.signal;
+ let tipX,tipY;
+ if(sleeping){tipX=43+Math.sin(t*.7)*2;tipY=16;}
+ else if(signal){tipX=57+Math.sin(t*14)*3;tipY=6;}
+ else if(sad){tipX=39+Math.sin(t)*2;tipY=22;}
+ else if(emotion==='annoyed'){tipX=61+Math.sin(t*7)*3;tipY=13;}
+ else if(happy){tipX=64+Math.sin(t*7)*5;tipY=6+Math.cos(t*7)*2;}
+ else{tipX=56+Math.sin(t*2.1)*5;tipY=13+Math.sin(t*1.3)*2;}
+ const dx=walking?Math.round(Math.sin(t*3.5)*0.8):0;
+ const dy=walking?Math.round(Math.sin(t*14)*0.7):0;
+ // Compare actual pixel coordinates, including the curve between antenna and tip.
+ const curve=[];
+ for(let i=0;i<=42;i++){
+   const k=i/42,j=1-k;
+   curve.push(Math.round(j*j*57+2*j*k*(sad?42:62)+k*k*tipX),
+              Math.round(j*j*29+2*j*k*(sad?16:9)+k*k*tipY));
+ }
+ const pose=[activity,emotion,happy,sad,signal,blink,glance,arm,leftFootLift,rightFootLift,lift,gx,gy,dx,dy,...curve];
+ if(previousPose&&pose.every((value,i)=>value===previousPose[i]))return;
+ previousPose=pose;
+ const c=ctx;c.clearRect(0,0,128,128);c.imageSmoothingEnabled=false;
  const skin='#f4c9b3', blush='#e5a3ad', hair='#694e60', hairDark=hair, hairTop=hair, dress='#c8b2da', dressEdge='#aa91c1', skirt='#917ba6', shoe='#6c587a', eye='#5b4455';
  const R=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),Math.max(1,Math.round(w)),Math.max(1,Math.round(h)));};
  const L=(pts,color,w=2)=>{c.strokeStyle=color;c.lineWidth=w;c.lineJoin='round';c.lineCap='round';c.beginPath();pts.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.stroke();};
- // A quantized curved line, drawn on the same native pixel grid as the sprite.
- const pixelCurve=(ax,ay,cx,cy,bx,by,color,width=2)=>{for(let i=0;i<=42;i++){const k=i/42,j=1-k;R(Math.round(j*j*ax+2*j*k*cx+k*k*bx),Math.round(j*j*ay+2*j*k*cy+k*k*by),width,width,color);}};
  function girl(asleep=false){
    // Feet and simple alternating stride, no mysterious motion traces.
    R(44,105,9,15-leftFootLift,'#7a6f8f');R(60,105,9,15-rightFootLift,'#7a6f8f');
@@ -404,7 +434,6 @@ function draw(ms){
    R(47,74,20,5,'#dfd0eb');R(41,99,32,3,dressEdge);
    // LEFT arm always rests naturally during cooking. Right arm is drawn
    // separately for cooking, so we never show an extra default right hand.
-   const arm=walking?Math.round(stepCycle*2):working?Math.round(Math.sin(t*12)*1):0;
    R(35,77-arm,9,22,dress);R(36,96-arm,8,6,skin);
    if(!cooking){R(70,77+arm,9,22,dress);R(70,96+arm,8,6,skin);}
    // Head and side ears.
@@ -419,8 +448,6 @@ function draw(ms){
    R(43,42,29,4,hair);
    R(40,44,4,8,hair);R(73,44,4,8,hair);
    // Emotion-dependent pixel expressions. Sleep face is EXACTLY the approved v4.6 face.
-   const blink=Math.sin(t*1.8)>.992;
-   const glance=Date.now()<reactionUntil&&reactionGesture==='look_up'?-1:0;
    if(asleep){
      R(49,54,3,1,eye);R(65,54,3,1,eye);R(59,63,2,2,eye);
    } else {
@@ -452,15 +479,7 @@ function draw(ms){
      }
    }
    // Mood antenna curves organically, but long hair remains still.
-   const signal=!!state.signal;
-   let tipX,tipY;
-   if(asleep){tipX=43+Math.sin(t*.7)*2;tipY=16;}
-   else if(signal){tipX=57+Math.sin(t*14)*3;tipY=6;}
-   else if(sad){tipX=39+Math.sin(t)*2;tipY=22;}
-   else if(emotion==='annoyed'){tipX=61+Math.sin(t*7)*3;tipY=13;}
-   else if(happy){tipX=64+Math.sin(t*7)*5;tipY=6+Math.cos(t*7)*2;}
-   else{tipX=56+Math.sin(t*2.1)*5;tipY=13+Math.sin(t*1.3)*2;}
-   pixelCurve(57,29,sad?42:62,sad?16:9,tipX,tipY,hairDark,2);
+   for(let i=0;i<curve.length;i+=2)R(curve[i],curve[i+1],2,2,hairDark);
    R(tipX-2,tipY-2,5,5,signal?'#ffdfa0':sad?'#b8a2c0':'#ebafc9');R(tipX-1,tipY-1,2,2,'#fff3f6');
  }
  if(sleeping){
@@ -483,12 +502,8 @@ function draw(ms){
    return;
  }
  c.save();
- const reacting=Date.now()<reactionUntil;
- const rt=reacting?(Date.now()-reactionStarted)/1000:0;
- const gx=reacting&&reactionGesture==='shake'?Math.round(Math.sin(rt*14)*2):reacting&&reactionGesture==='tilt'?1:0;
- const gy=reacting&&reactionGesture==='nod'?Math.round(Math.sin(rt*9)):reacting&&reactionGesture==='bounce'?-Math.round(Math.abs(Math.sin(rt*8))*2):0;
  c.translate(19+gx,gy);
- if(walking)c.translate(Math.round(Math.sin(t*3.5)*0.8),Math.round(Math.sin(t*14)*0.7));
+ if(walking)c.translate(dx,dy);
  girl(false);
  // The activity props are intentionally sparse, with no background clutter.
  if(working){
@@ -545,16 +560,22 @@ function openingMurmur(){
  else{demo.opening=value;save();}
 }
 function start(){offlineTick();history=(demo.history||[]).slice(-20);showTime();pullState();
- if(!desktopChat)requestAnimationFrame(animate);
- setInterval(()=>{if(!document.hidden||(!desktopChat&&!backgroundLife))tick()},60_000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});setTimeout(openingMurmur,3200);}
+ resumeAnimation();
+ setInterval(()=>{if(!pageHidden()||(!desktopChat&&!backgroundLife))tick()},60_000);document.addEventListener('visibilitychange',()=>{resumeAnimation();if(!pageHidden())tick()});setTimeout(openingMurmur,3200);}
 if(desktopMode){
   window.desktopRefresh=pullState;
   let reportGeometry=()=>{};
   if(desktopPet){
+    window.desktopSetHidden=hidden=>{
+      if(petHidden===hidden)return;
+      petHidden=hidden;
+      resumeAnimation();
+      if(!pageHidden()&&!sending)pullState();
+    };
     let previousGeometry='';
     let bounds, measuredAt=0, measuredActivity;
     reportGeometry=(force=false)=>{
-      if(!force&&document.hidden)return;
+      if(!force&&pageHidden())return;
       const now=Date.now();
       if(force||!bounds||drawnActivity!==measuredActivity||now-measuredAt>=1000){
         const pixels=ctx.getImageData(0,0,128,128).data;
@@ -665,7 +686,7 @@ if(mobile && location.protocol==='https:'){
   };
   if(!problem())prepare();
 }
-if(mobile||cloudDesktop)setInterval(()=>{if(!document.hidden&&!sending)pullState()},10000);
+if(mobile||cloudDesktop)setInterval(()=>{if(!pageHidden()&&!sending)pullState()},10000);
 })();
 </script>
 </body>

@@ -32,7 +32,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     var petBounds = NSRect(x: 125, y: 10, width: 125, height: 245)
     var bubbleBounds = NSRect.zero
     var hasPetGeometry = false
-    var pointerTimer: Timer?
+    var pointerMonitors: [Any] = []
     var draggingWindow: NSWindow?
     var dragStart = NSPoint.zero
     var dragSpriteOffset = NSPoint.zero
@@ -169,8 +169,6 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         chat.delegate = self
         chat.setFrameAutosaveName("XiaoliChat")
         keepOnScreen(chat)
-        chatView = makeWebView()
-        chat.contentView = chatView
         petView.loadHTMLString("<html><body style='background:transparent;font:15px -apple-system;color:#826d98;padding:30px'>小栗正在准备…</body></html>", baseURL: nil)
         for window in [pet!, chat!] {
             (window as? CompanionWindow)?.pointerHandler = { [weak self, weak window] event in
@@ -178,20 +176,37 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
                 return self.handlePointer(event, in: window)
             }
         }
-        var lastPointer: NSPoint?
-        var lastFrame = NSRect.zero, lastPet = NSRect.zero, lastBubble = NSRect.zero
-        pointerTimer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            guard let self = self, self.draggingWindow == nil, self.pet.isVisible else { return }
-            let mouse = NSEvent.mouseLocation
-            let frame = self.pet.frame
-            guard mouse != lastPointer || frame != lastFrame || self.petBounds != lastPet || self.bubbleBounds != lastBubble else { return }
-            (lastPointer, lastFrame, lastPet, lastBubble) = (mouse, frame, self.petBounds, self.bubbleBounds)
-            let ignore = !self.petAcceptsMouse(at: self.pet.convertPoint(fromScreen: mouse))
-            if self.pet.ignoresMouseEvents != ignore { self.pet.ignoresMouseEvents = ignore }
-        }
-        RunLoop.main.add(pointerTimer!, forMode: .common)
+        pet.acceptsMouseMovedEvents = true
+        chat.acceptsMouseMovedEvents = true
         showPet()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
+    }
+
+    func updatePointer() {
+        guard draggingWindow == nil, pet.isVisible else { return }
+        let ignore = !petAcceptsMouse(at: pet.convertPoint(fromScreen: NSEvent.mouseLocation))
+        if pet.ignoresMouseEvents != ignore { pet.ignoresMouseEvents = ignore }
+    }
+
+    func watchPointer() {
+        guard pointerMonitors.isEmpty else { return }
+        let mask: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseUp, .rightMouseUp]
+        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            self?.updatePointer()
+            return event
+        }) { pointerMonitors.append(local) }
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
+            self?.updatePointer()
+        }) { pointerMonitors.append(global) }
+    }
+
+    func stopWatchingPointer() {
+        pointerMonitors.forEach { NSEvent.removeMonitor($0) }
+        pointerMonitors.removeAll()
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        if notification.object as? NSWindow === pet { updatePointer() }
     }
 
     func petAcceptsMouse(at point: NSPoint) -> Bool {
@@ -234,6 +249,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         }
         if event.type == .leftMouseUp {
             draggingWindow = nil
+            defer { updatePointer() }
             if didDrag {
                 let drop = window.convertPoint(toScreen: event.locationInWindow)
                 let target = window === pet ? NSScreen.screens.first { $0.frame.contains(drop) } : nil
@@ -269,6 +285,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         }
         if bubbleBelow { updateBubblePlacement(below: true) }
         bubbleBounds = rectangle(body["bubble"]) ?? .zero
+        updatePointer()
     }
 
     var bubbleBelow = false
@@ -420,14 +437,17 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         spriteOffset = .zero
         bubbleBelow = false
         bubbleTop = nil
-        chatView.stopLoading()
+        chatView?.stopLoading()
+        chat.contentView = nil
+        chatView = nil
         chatPageURL = URL(string: url.absoluteString + path + "#desktop-chat")
         petView.load(URLRequest(url: URL(string: url.absoluteString + path + "#desktop-pet")!))
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if webView === petView, trusted(webView.url), let url = chatPageURL {
-            chatView.load(URLRequest(url: url))
+        if webView === petView, trusted(webView.url) {
+            if !pet.isVisible { petView.evaluateJavaScript("window.desktopSetHidden?.(true)") }
+            if chat.isVisible { activateChat() }
         } else if webView === chatView, chat.isVisible {
             chatView.evaluateJavaScript("window.desktopActivate?.()")
         }
@@ -525,7 +545,11 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         NSApp.terminate(nil)
     }
 
-    @objc func hidePet() { pet.orderOut(nil) }
+    @objc func hidePet() {
+        stopWatchingPointer()
+        petView.evaluateJavaScript("window.desktopSetHidden?.(true)")
+        pet.orderOut(nil)
+    }
 
     @objc func showPet() {
         if hasPetGeometry {
@@ -535,6 +559,9 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
             if chat.isVisible && chatFollowsPet { placeChatBesidePet() }
         }
         pet.orderFrontRegardless()
+        petView.evaluateJavaScript("window.desktopSetHidden?.(false)")
+        watchPointer()
+        updatePointer()
     }
     func placeChatBesidePet() {
         guard let screen = pet.screen ?? NSScreen.main else { return }
@@ -559,13 +586,25 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         if !chat.isVisible { chatFollowsPet = true; placeChatBesidePet() }
         keepOnScreen(chat)
         chat.makeKeyAndOrderFront(nil)
-        chatView.evaluateJavaScript("typeof window.desktopActivate === 'function' && (window.desktopActivate(), true)") { [weak self] ready, _ in
-            guard let self, ready as? Bool != true, !self.chatView.isLoading,
-                  !self.petView.isLoading, let url = self.chatPageURL else { return }
-            self.chatView.load(URLRequest(url: url))
-        }
+        activateChat()
         petView.evaluateJavaScript("window.desktopChatVisible=true;document.getElementById('bubble')?.classList.add('hidden')")
     }
+    func activateChat() {
+        guard let url = chatPageURL, !petView.isLoading else { return }
+        if chatView == nil {
+            chatView = makeWebView()
+            chat.contentView = chatView
+            chatView.load(URLRequest(url: url))
+            return
+        }
+        guard let view = chatView, !view.isLoading else { return }
+        view.evaluateJavaScript("typeof window.desktopActivate === 'function' && (window.desktopActivate(), true)") { [weak self, weak view] ready, _ in
+            guard let self, let view, view === self.chatView, self.chat.isVisible,
+                  ready as? Bool != true, !view.isLoading else { return }
+            view.load(URLRequest(url: url))
+        }
+    }
+
     @objc func changePetSize(_ item: NSMenuItem) {
         guard [160, 200, 256].contains(item.tag) else { return }
         UserDefaults.standard.set(item.tag, forKey: "petSize")
@@ -587,9 +626,10 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         keepOnScreen(pet)
         keepOnScreen(chat)
         petView.evaluateJavaScript("window.desktopRefresh?.()")
-        chatView.evaluateJavaScript("window.desktopRefresh?.()")
+        if chat.isVisible { chatView?.evaluateJavaScript("window.desktopRefresh?.()") }
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        if sender === pet { hidePet(); return false }
         sender.orderOut(nil)
         if sender === chat { petView.evaluateJavaScript("window.desktopChatVisible=false") }
         return false
@@ -600,7 +640,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
     }
     func applicationWillTerminate(_ notification: Notification) {
         quitting = true
-        pointerTimer?.invalidate()
+        stopWatchingPointer()
         output?.fileHandleForReading.readabilityHandler = nil
         if process?.isRunning == true { process?.terminate() }
     }
@@ -628,6 +668,7 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
         case "openChat": showChat()
         case "closeChat": _ = windowShouldClose(chat)
         case "resizeChat":
+            guard let chatView, message.webView === chatView else { return }
             let expanded = body["expanded"] as? Bool ?? false
             chat.setContentSize(expanded ? NSSize(width: 640, height: 720) : NSSize(width: 380, height: 460))
             if chatFollowsPet { placeChatBesidePet() }
