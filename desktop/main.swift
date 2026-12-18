@@ -178,10 +178,16 @@ final class CompanionApp: NSObject, NSApplicationDelegate, NSWindowDelegate, WKS
                 return self.handlePointer(event, in: window)
             }
         }
+        var lastPointer: NSPoint?
+        var lastFrame = NSRect.zero, lastPet = NSRect.zero, lastBubble = NSRect.zero
         pointerTimer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
-            guard let self = self, self.draggingWindow == nil else { return }
-            let point = self.pet.convertPoint(fromScreen: NSEvent.mouseLocation)
-            self.pet.ignoresMouseEvents = !self.petAcceptsMouse(at: point)
+            guard let self = self, self.draggingWindow == nil, self.pet.isVisible else { return }
+            let mouse = NSEvent.mouseLocation
+            let frame = self.pet.frame
+            guard mouse != lastPointer || frame != lastFrame || self.petBounds != lastPet || self.bubbleBounds != lastBubble else { return }
+            (lastPointer, lastFrame, lastPet, lastBubble) = (mouse, frame, self.petBounds, self.bubbleBounds)
+            let ignore = !self.petAcceptsMouse(at: self.pet.convertPoint(fromScreen: mouse))
+            if self.pet.ignoresMouseEvents != ignore { self.pet.ignoresMouseEvents = ignore }
         }
         RunLoop.main.add(pointerTimer!, forMode: .common)
         showPet()

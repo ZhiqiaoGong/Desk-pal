@@ -14,15 +14,20 @@ class Element {
  focus(){}
  requestSubmit(){return get('form').fire('submit')}
  fire(t,props={}){assert(this.handlers[t],`missing ${t} on ${this.id}`);return this.handlers[t]({preventDefault(){},stopPropagation(){},...props});}
- getContext(){return {imageSmoothingEnabled:false,clearRect(){},fillRect(){},beginPath(){},moveTo(){},lineTo(){},quadraticCurveTo(){},stroke(){},save(){},translate(){},rotate(angle){rotations.push(angle)},restore(){}};}
+ getContext(){return {imageSmoothingEnabled:false,clearRect(){frames++},fillRect(){},beginPath(){},moveTo(){},lineTo(){},quadraticCurveTo(){},stroke(){},save(){},translate(){},rotate(angle){rotations.push(angle)},restore(){}};}
 }
 const rotations=[];
 const els = new Map();const get=id=>{if(!els.has(id))els.set(id,new Element(id));return els.get(id)};
 const doc={getElementById:get,createElement:(tag)=>new Element(tag),addEventListener(){},hidden:false};
 const data = new Map();const localStorage={getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v)};
-const sandbox={document:doc,location:{protocol:'file:',hostname:''},localStorage,Intl,Date,Math,console,JSON,
- setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},requestAnimationFrame(){},AbortSignal};
+let frames=0,nextFrame;
+const sandbox={window:{},document:doc,location:{protocol:'file:',hostname:''},localStorage,Intl,Date,Math,console,JSON,
+ setTimeout(){return 1},clearTimeout(){},setInterval(){return 1},requestAnimationFrame(fn){nextFrame=fn},AbortSignal};
 vm.runInNewContext(script.replace('start();', "globalThis.testDraw=()=>draw(0);globalThis.testWake=()=>{demoUntil=0;state.activity='sleep';draw(0)};start();"),sandbox,{timeout:5000});
+nextFrame(0);nextFrame(16);nextFrame(33);
+assert.equal(frames,2);
+doc.hidden=true;nextFrame(70);assert.equal(frames,2);
+doc.hidden=false;nextFrame(100);assert.equal(frames,3);
 (async()=>{
  get('avatar').fire('click');assert(!get('chat').classList.values.has('hidden'));
  get('message').value='还没写完的消息';

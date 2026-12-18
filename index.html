@@ -363,11 +363,20 @@ async function think(){if(state.life_paused||backgroundLife||desktopChat||!serve
 function tick(){pullState().then(()=>{if(serverConnected)think();else if(Date.now()>=demo.next_speak){speak(rand(['刚刚发现一家店的招牌设计得挺有意思。','今天有点想学一道新菜。','本来打算读书，结果看了半天窗外。']));demo.next_speak=Date.now()+3600000+Math.random()*7200000;save();}});}
 // 128×128 native grid. Sleep renders the SAME standing girl sprite rotated a true 90°; no rescaling.
 // v5.2 preserves the approved rotated sleep and the existing activity animations.
-function draw(ms,scheduleNext=true){
+let lastFrameTime=-Infinity, drawnActivity;
+function animate(ms){
+ if(!document.hidden && ms-lastFrameTime>=1000/30-1){
+   lastFrameTime=ms;
+   draw(ms);
+ }
+ requestAnimationFrame(animate);
+}
+function draw(ms){
  const c=ctx;c.clearRect(0,0,128,128);c.imageSmoothingEnabled=false;
  const demonstrating=Date.now()<demoUntil;
  let activity=demonstrating?demoAction:(state.activity||'rest');
  if(((chatOpen&&!mobile)||(desktopPet&&window.desktopChatVisible))&&!demonstrating&&activity==='sleep')activity='rest'; // She wakes to talk; persistent sleep schedule is unchanged.
+ drawnActivity=activity;
  const mood=Number(state.mood??.55),t=ms/1000;
  const emotion=Date.now()<demoEmotionUntil?demoEmotion:(state.emotion||'neutral');
  const walking=activity==='walk', sleeping=activity==='sleep', working=activity==='work', reading=activity==='read', cooking=activity==='cook', hobby=activity==='hobby';
@@ -471,7 +480,7 @@ function draw(ms,scheduleNext=true){
    c.rotate(-Math.PI/2);
    girl(true);
    c.restore();
-   if(scheduleNext)requestAnimationFrame(draw);return;
+   return;
  }
  c.save();
  const reacting=Date.now()<reactionUntil;
@@ -512,7 +521,7 @@ function draw(ms,scheduleNext=true){
  }
  // Walk needs only swinging limbs; there are deliberately no trail bars or decorative props.
  c.restore();
- if(scheduleNext)requestAnimationFrame(draw);
+
 }
 const OPENINGS={
  rest:['来啦。一起发会儿呆？','今天先慢慢来。','唔，给你留了旁边的位置。'],
@@ -535,22 +544,33 @@ function openingMurmur(){
  if(desktopPet){window.petPreferences.opening=value;nativeMessage({action:'saveOpening',value});}
  else{demo.opening=value;save();}
 }
-function start(){offlineTick();history=(demo.history||[]).slice(-20);showTime();pullState();if(desktopPet)draw(0);else requestAnimationFrame(draw);setInterval(tick,60_000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});setTimeout(openingMurmur,3200);}
+function start(){offlineTick();history=(demo.history||[]).slice(-20);showTime();pullState();
+ if(!desktopChat)requestAnimationFrame(animate);
+ setInterval(()=>{if(!document.hidden||(!desktopChat&&!backgroundLife))tick()},60_000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});setTimeout(openingMurmur,3200);}
 if(desktopMode){
   window.desktopRefresh=pullState;
   let reportGeometry=()=>{};
   if(desktopPet){
     let previousGeometry='';
-    reportGeometry=()=>{
-      const pixels=ctx.getImageData(0,0,128,128).data;
-      let left=128,top=128,right=-1,bottom=-1;
-      for(let y=0;y<128;y++)for(let x=0;x<128;x++){
-        if(pixels[(y*128+x)*4+3]>32){
-          left=Math.min(left,x);right=Math.max(right,x);
-          top=Math.min(top,y);bottom=Math.max(bottom,y);
+    let bounds, measuredAt=0, measuredActivity;
+    reportGeometry=(force=false)=>{
+      if(!force&&document.hidden)return;
+      const now=Date.now();
+      if(force||!bounds||drawnActivity!==measuredActivity||now-measuredAt>=1000){
+        const pixels=ctx.getImageData(0,0,128,128).data;
+        let left=128,top=128,right=-1,bottom=-1;
+        for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+          if(pixels[(y*128+x)*4+3]>32){
+            left=Math.min(left,x);right=Math.max(right,x);
+            top=Math.min(top,y);bottom=Math.max(bottom,y);
+          }
         }
+        if(right<left)return;
+        bounds={left,top,right,bottom};
+        measuredActivity=drawnActivity;
+        measuredAt=now;
       }
-      if(right<left)return;
+      const {left,top,right,bottom}=bounds;
       const rect=canvas.getBoundingClientRect();
       const scale=rect.width/128;
       // The tail extends about 10px below the card; leave 16px to the sprite.
@@ -567,7 +587,7 @@ if(desktopMode){
     window.desktopSetSize=size=>{
       if(![160,200,256].includes(size))size=200;
       $('avatar').style.width=size+'px';$('avatar').style.height=size+'px';
-      draw(0,false);reportGeometry();
+      draw(0);reportGeometry(true);
     };
     window.desktopSetSize(window.petPreferences?.size||200);
     setInterval(reportGeometry,250);
@@ -576,8 +596,8 @@ if(desktopMode){
   window.desktopDemo=data=>{
     if(Object.hasOwn(ACT,data.activity)){demoAction=data.activity;demoUntil=Date.now()+30000;}
     if(data.emotion){demoEmotion=data.emotion;demoEmotionUntil=Date.now()+30000;}
-    draw(0,false);
-    reportGeometry();
+    draw(0);
+    reportGeometry(true);
   };
 }
 start();
